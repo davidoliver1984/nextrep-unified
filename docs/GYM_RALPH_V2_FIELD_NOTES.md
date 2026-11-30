@@ -251,3 +251,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 ## Change log
 
 - **2026-11-30:** Journal created and seeded from the first live Gym Ralph ↔ NextRep integration session.
+
+<!-- nextrep-gym-ralph-field-note:676102b9-fd14-4005-94b4-a66e386c4a0f -->
+### 2026-11-30 — Repository writes trigger Codex handoffs
+
+- **Note ID:** `676102b9-fd14-4005-94b4-a66e386c4a0f`
+- **Category:** integration-workflow
+- **Observed:** Gym Ralph could read the field-notes journal, but direct repository writes triggered a Codex handoff.
+- **Expected:** Gym Ralph can append a scoped field note directly from the existing coaching conversation.
+- **Impact:** Product observations could not be captured in the coaching flow without changing tools.
+- **Evidence/IDs:** Repository davidoliver1984/nextrep-unified; docs/GYM_RALPH_V2_FIELD_NOTES.md.
+- **V2 candidate:** Use dedicated NextRep get_field_notes and append_field_note tools with constrained GitHub synchronisation.
+- **Acceptance test:** Append returns a stable note ID and GitHub commit SHA; retrying the same idempotency key creates no duplicate; get_field_notes returns the canonical journal.
+- **Status:** Implemented
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
