@@ -58,9 +58,16 @@ class GymRalphIntegration
         return DB::transaction(function () use ($user, $data, $workout) {
             $creating = $workout === null;
             $workoutDate = $data['date'] ?? $workout?->date?->toDateString();
-            $journal = $workoutDate !== null
-                ? $this->upsertJournalForDate->handle($user, ['date' => $workoutDate])
-                : null;
+            $journal = null;
+            if ($workoutDate !== null) {
+                $journalData = ['date' => $workoutDate];
+                $journalNotes = $data['notes'] ?? $workout?->notes;
+                $existingJournal = $user->journals()->whereDate('date', $workoutDate)->first();
+                if (blank($existingJournal?->notes) && filled($journalNotes)) {
+                    $journalData['notes'] = $journalNotes;
+                }
+                $journal = $this->upsertJournalForDate->handle($user, $journalData);
+            }
             $attributes = Arr::only($data, [
                 'title', 'date', 'started_at', 'finished_at', 'duration_seconds', 'timezone',
                 'training_phase', 'workout_template_id', 'status', 'notes', 'recovery_observations',

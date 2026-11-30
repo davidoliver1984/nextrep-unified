@@ -68,9 +68,39 @@ class GymRalphIntegrationTest extends TestCase
 
         $this->assertDatabaseCount('workouts', 1);
         $this->assertDatabaseCount('journals', 1);
-        $this->assertDatabaseHas('journals', ['user_id' => $user->id, 'date' => '2026-11-30 00:00:00']);
+        $this->assertDatabaseHas('journals', [
+            'user_id' => $user->id,
+            'date' => '2026-11-30 00:00:00',
+            'notes' => 'First session following the cut.',
+        ]);
         $this->assertDatabaseHas('workouts', ['id' => $workoutId, 'journal_id' => $response->json('data.journal_id')]);
         $this->assertDatabaseCount('workout_sets', 3);
+    }
+
+    public function test_workout_notes_do_not_overwrite_existing_journal_notes(): void
+    {
+        $user = User::factory()->create();
+        $exercise = Exercise::factory()->create();
+        $journal = $user->journals()->create([
+            'date' => '2026-11-30',
+            'notes' => 'Athlete-authored daily note.',
+        ]);
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $this->postJson('/api/integrations/chatgpt/workouts/v2', [
+            'confirmed' => true,
+            'idempotency_key' => 'gym-ralph-preserve-journal-notes',
+            'title' => 'Heavy Push',
+            'date' => '2026-11-30',
+            'notes' => 'Workout-specific coaching note.',
+            'entries' => [[
+                'exercise_id' => $exercise->id,
+                'sets' => [['weight' => 50, 'repetitions' => 5]],
+            ]],
+        ])->assertCreated()
+            ->assertJsonPath('data.journal_id', $journal->id);
+
+        $this->assertSame('Athlete-authored daily note.', $journal->fresh()->notes);
     }
 
     public function test_an_idempotent_retry_repairs_a_missing_journal_link(): void
