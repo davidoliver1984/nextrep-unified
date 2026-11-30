@@ -20,12 +20,20 @@ class AuthenticationTest extends ApiTestCase
             'password' => 'password',
         ]);
 
-        $this->postJson('/api/login', [
+        $response = $this->postJson('/api/login', [
             'email' => 'test@example.com',
             'password' => 'password',
-        ])
-            ->assertOk()
+        ]);
+
+        $response->assertOk()
             ->assertJsonStructure(['token', 'user' => ['id', 'name', 'email']]);
+
+        $token = explode('|', $response->json('token'), 2)[0];
+
+        $this->assertDatabaseHas('personal_access_tokens', [
+            'id' => $token,
+            'abilities' => json_encode(['api']),
+        ]);
     }
 
     public function test_application_routes_require_authentication(): void

@@ -24,7 +24,7 @@ class AuthController extends Controller
         }
 
         return response()->json([
-            'token' => $user->createToken('react-app')->plainTextToken,
+            'token' => $user->createToken('react-app', ['api'])->plainTextToken,
             'user' => new UserResource($user),
         ]);
     }

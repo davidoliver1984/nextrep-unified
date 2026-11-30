@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "../worker/index.js";
+
+const identityHeaders = {
+  "content-type": "application/json",
+  "oai-authenticated-user-id": "site-user-1",
+};
+
+function mcpRequest(body) {
+  return new Request("https://nextrep-gym-ralph.example/mcp", {
+    method: "POST",
+    headers: identityHeaders,
+    body: JSON.stringify(body),
+  });
+}
+
+test("lists the read and write tools", async () => {
+  const response = await worker.fetch(mcpRequest({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+  }), {}, {});
+  const payload = await response.json();
+
+  assert.deepEqual(
+    payload.result.tools.map((tool) => tool.name),
+    ["get_current_training_programme", "submit_workout_session"],
+  );
+});
+
+test("rejects MCP calls without a Sites identity", async () => {
+  const response = await worker.fetch(new Request("https://example.com/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }), {}, {});
+
+  assert.equal(response.status, 401);
+});
+
+test("returns a structured idempotent save result", async (context) => {
+  const originalFetch = globalThis.fetch;
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://nextrep.example/api/integrations/chatgpt/workouts");
+    assert.equal(options.headers.authorization, "Bearer secret-token");
+
+    return Response.json({
+      data: { id: 42 },
+      save_status: "created",
+    }, { status: 201 });
+  };
+
+  const response = await worker.fetch(mcpRequest({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "submit_workout_session",
+      arguments: {
+        idempotency_key: "gym-ralph-2026-11-30",
+        title: "Strength session",
+        date: "2026-11-30",
+        entries: [{ exercise_id: 1, sets: 3, reps: 5, weight: 100 }],
+      },
+    },
+  }), {
+    NEXTREP_API_BASE_URL: "https://nextrep.example/",
+    NEXTREP_API_TOKEN: "secret-token",
+  }, {});
+  const payload = await response.json();
+
+  assert.deepEqual(payload.result.structuredContent, {
+    workout_id: 42,
+    save_status: "created",
+    idempotency_key: "gym-ralph-2026-11-30",
+  });
+});

@@ -24,6 +24,7 @@ class StoreWorkoutRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'idempotency_key' => ['sometimes', 'string', 'min:8', 'max:100'],
             'journal_id' => ['nullable', 'integer', 'exists:journals,id'],
             'title' => ['required', 'string', 'min:5', 'max:255'],
             'date' => ['nullable', 'date'],

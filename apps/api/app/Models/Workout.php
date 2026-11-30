@@ -13,6 +13,7 @@ class Workout extends Model
         'journal_id',
         'title',
         'date',
+        'idempotency_key',
     ];
 
     protected $casts = [
@@ -20,6 +21,7 @@ class Workout extends Model
         'journal_id' => 'integer',
         'title' => 'string',
         'date' => 'date',
+        'idempotency_key' => 'string',
     ];
 
     public function entries()
