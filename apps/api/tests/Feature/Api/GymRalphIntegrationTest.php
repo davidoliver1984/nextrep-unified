@@ -73,7 +73,7 @@ class GymRalphIntegrationTest extends TestCase
         $user = User::factory()->create();
         $other = User::factory()->create();
         $exercise = Exercise::factory()->create(['exercise_name' => 'Incline Dumbbell Press']);
-        $alias = new ExerciseAlias(['alias' => 'Incline DB', 'normalized_alias' => 'incline db']);
+        $alias = new ExerciseAlias(['alias' => 'Incline DB', 'normalized_alias' => 'incline dumbbell']);
         $exercise->aliases()->save($alias);
         $workout = Workout::factory()->for($user)->create(['date' => '2026-11-30']);
         $entry = WorkoutEntry::factory()->for($workout)->for($exercise)->create();
@@ -84,8 +84,32 @@ class GymRalphIntegrationTest extends TestCase
         $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['Incline DB']])
             ->assertOk()
             ->assertJsonPath('data.0.resolved', true)
-            ->assertJsonPath('data.0.match_type', 'exact_alias')
+            ->assertJsonPath('data.0.match_type', 'exact_global_alias')
             ->assertJsonPath('data.0.candidates.0.exercise_id', $exercise->id);
+
+        $freeBench = Exercise::factory()->create(['exercise_name' => 'Bench Press']);
+        $smithBench = Exercise::factory()->create(['exercise_name' => 'Smith machine bench press']);
+        $this->putJson('/api/integrations/chatgpt/exercise-aliases', [
+            'alias' => 'bench press',
+            'exercise_id' => $smithBench->id,
+            'confirmed' => true,
+            'notes' => 'Established athlete convention.',
+        ])->assertCreated()
+            ->assertJsonPath('save_status', 'created')
+            ->assertJsonPath('data.exercise.exercise_id', $smithBench->id);
+
+        $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['bench press']])
+            ->assertOk()
+            ->assertJsonPath('data.0.resolved', true)
+            ->assertJsonPath('data.0.match_type', 'athlete_alias')
+            ->assertJsonPath('data.0.confidence', 1)
+            ->assertJsonPath('data.0.candidates.0.exercise_id', $smithBench->id)
+            ->assertJsonMissing(['exercise_id' => $freeBench->id]);
+
+        $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['exercise_ids' => [$freeBench->id]])
+            ->assertOk()
+            ->assertJsonPath('data.0.match_type', 'explicit_id')
+            ->assertJsonPath('data.0.candidates.0.exercise_id', $freeBench->id);
 
         $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['Incline Dumbbell Press']])
             ->assertOk()
@@ -137,6 +161,16 @@ class GymRalphIntegrationTest extends TestCase
             ->assertCreated()->assertJsonPath('save_status', 'created');
         $this->putJson('/api/integrations/chatgpt/daily-activity', ['date' => '2026-11-30', 'steps' => 8000])
             ->assertOk()->assertJsonPath('save_status', 'updated');
+
+        Sanctum::actingAs($user, ['mcp:read']);
+        $this->getJson('/api/integrations/chatgpt/measurements?type=waist&from=2026-11-01')
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('data.0.value', 30.25);
+        $this->getJson('/api/integrations/chatgpt/daily-activity?from=2026-11-01&to=2026-11-30')
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('data.0.steps', 8000);
 
         $this->assertDatabaseCount('body_measurements', 1);
         $this->assertDatabaseHas('daily_activities', ['steps' => 8000]);

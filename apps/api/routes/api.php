@@ -78,8 +78,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('workouts/v2', [GymRalphController::class, 'submitWorkout'])->middleware('abilities:mcp:write');
         Route::patch('workouts/{workout}', [GymRalphController::class, 'updateWorkout'])->middleware('abilities:mcp:write');
         Route::post('exercises/resolve', [GymRalphController::class, 'resolveExercises'])->middleware('abilities:mcp:read');
+        Route::put('exercise-aliases', [GymRalphController::class, 'registerExerciseAlias'])->middleware('abilities:mcp:write');
         Route::get('exercises/{exercise}/history', [GymRalphController::class, 'exerciseHistory'])->middleware('abilities:mcp:read');
         Route::post('measurements', [GymRalphController::class, 'recordMeasurement'])->middleware('abilities:mcp:write');
+        Route::get('measurements', [GymRalphController::class, 'measurementHistory'])->middleware('abilities:mcp:read');
         Route::put('daily-activity', [GymRalphController::class, 'recordActivity'])->middleware('abilities:mcp:write');
+        Route::get('daily-activity', [GymRalphController::class, 'activityHistory'])->middleware('abilities:mcp:read');
     });
 });

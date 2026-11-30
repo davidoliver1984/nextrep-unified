@@ -75,4 +75,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(DailyActivity::class);
     }
+
+    public function exerciseAliases()
+    {
+        return $this->hasMany(UserExerciseAlias::class);
+    }
 }

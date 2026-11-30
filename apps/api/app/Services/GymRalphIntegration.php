@@ -116,49 +116,74 @@ class GymRalphIntegration
         });
     }
 
-    public function resolveExercises(User $user, array $names, int $limit = 5): array
+    public function resolveExercises(User $user, array $names = [], int $limit = 5, array $exerciseIds = []): array
     {
-        return collect($names)->map(function (string $name) use ($user, $limit) {
+        $explicit = collect($exerciseIds)->map(function (int $exerciseId) use ($user) {
+            $exercise = $this->candidateQuery($user)->find($exerciseId);
+
+            return [
+                'query' => (string) $exerciseId,
+                'resolved' => $exercise !== null,
+                'match_type' => $exercise === null ? 'none' : 'explicit_id',
+                'reason' => $exercise === null ? 'No exercise exists with that ID.' : 'Explicit canonical exercise ID supplied.',
+                'confidence' => $exercise === null ? 0.0 : 1.0,
+                'candidates' => $exercise === null ? [] : [$this->serializeExercise($exercise)],
+            ];
+        });
+
+        $resolvedNames = collect($names)->map(function (string $name) use ($user, $limit) {
             $normalized = $this->normalize($name);
             $terms = collect(explode(' ', $normalized))->filter(fn ($term) => strlen($term) >= 2)->values();
 
-            $query = fn () => Exercise::query()
-                ->with('aliases')
-                ->withCount(['workoutEntries as athlete_usage_count' => fn ($query) => $query->whereHas('workout', fn ($query) => $query->where('user_id', $user->id))]);
+            $athleteAliases = $user->exerciseAliases()
+                ->with(['exercise.aliases'])
+                ->where('normalized_alias', $normalized)
+                ->get()
+                ->map(fn ($alias) => $this->candidateQuery($user)->find($alias->exercise_id))
+                ->filter();
 
-            $canonical = $query()
+            if ($athleteAliases->isNotEmpty()) {
+                return $this->resolution(
+                    $name,
+                    $athleteAliases,
+                    'athlete_alias',
+                    'Confirmed athlete-specific alias.',
+                    1.0,
+                );
+            }
+
+            $canonical = $this->candidateQuery($user)
                 ->whereRaw('LOWER(TRIM(exercise_name)) = ?', [$normalized])
+                ->whereRaw("LOWER(exercise_name) NOT LIKE '%deprecated%'")
                 ->orderByDesc('athlete_usage_count')
                 ->get();
 
             if ($canonical->isNotEmpty()) {
-                return [
-                    'query' => $name,
-                    'resolved' => $canonical->count() === 1,
-                    'match_type' => 'exact_canonical',
-                    'candidates' => $canonical
-                        ->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))
-                        ->all(),
-                ];
+                return $this->resolution($name, $canonical, 'exact_canonical', 'Exact active canonical name.', 1.0);
             }
 
-            $aliases = $query()
+            $aliases = $this->candidateQuery($user)
                 ->whereHas('aliases', fn ($query) => $query->where('normalized_alias', $normalized))
+                ->whereRaw("LOWER(exercise_name) NOT LIKE '%deprecated%'")
                 ->orderByDesc('athlete_usage_count')
                 ->get();
 
             if ($aliases->isNotEmpty()) {
-                return [
-                    'query' => $name,
-                    'resolved' => $aliases->count() === 1,
-                    'match_type' => 'exact_alias',
-                    'candidates' => $aliases
-                        ->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))
-                        ->all(),
-                ];
+                return $this->resolution($name, $aliases, 'exact_global_alias', 'Exact global catalogue alias.', 0.98);
             }
 
-            $candidates = $query()
+            $normalizedMatches = $this->candidateQuery($user)
+                ->whereRaw("LOWER(exercise_name) NOT LIKE '%deprecated%'")
+                ->get()
+                ->filter(fn (Exercise $exercise) => $this->normalize($exercise->exercise_name) === $normalized)
+                ->sortByDesc('athlete_usage_count')
+                ->values();
+
+            if ($normalizedMatches->isNotEmpty()) {
+                return $this->resolution($name, $normalizedMatches, 'normalized_name', 'Canonical name matched after punctuation, plural and abbreviation normalisation.', 0.95);
+            }
+
+            $candidates = $this->candidateQuery($user)
                 ->withCount(['aliases as alias_match_count' => function ($query) use ($terms) {
                     $query->where(function ($query) use ($terms) {
                         foreach ($terms as $term) {
@@ -174,6 +199,7 @@ class GymRalphIntegration
                             ->orWhereHas('aliases', fn ($query) => $query->where('normalized_alias', 'like', "%{$term}%"));
                     }
                 })
+                ->whereRaw("LOWER(exercise_name) NOT LIKE '%deprecated%'")
                 ->orderByDesc('alias_match_count')
                 ->orderByDesc('athlete_usage_count')
                 ->limit($limit)
@@ -183,9 +209,15 @@ class GymRalphIntegration
                 'query' => $name,
                 'resolved' => false,
                 'match_type' => $candidates->isEmpty() ? 'none' : 'fuzzy',
+                'reason' => $candidates->isEmpty()
+                    ? 'No active exercise matched the supplied name.'
+                    : 'Possible matches only; explicit confirmation is required.',
+                'confidence' => 0.0,
                 'candidates' => $candidates->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))->all(),
             ];
-        })->all();
+        });
+
+        return $explicit->concat($resolvedNames)->values()->all();
     }
 
     public function serializeExercise(Exercise $exercise): array
@@ -196,13 +228,65 @@ class GymRalphIntegration
             'aliases' => $exercise->aliases->pluck('alias')->values()->all(),
             'muscle_group' => $exercise->muscle_group,
             'equipment_type' => $exercise->equipment_type,
-            'usage_count' => (int) ($exercise->athlete_usage_count ?? 0),
+            'deprecated' => str_contains(strtolower($exercise->exercise_name), 'deprecated'),
+            'historical_usage' => [
+                'performance_count' => (int) ($exercise->athlete_usage_count ?? 0),
+                'last_performed_on' => $exercise->athlete_last_used_at,
+            ],
         ];
     }
 
     public function normalize(string $name): string
     {
-        return Str::of($name)->ascii()->lower()->replaceMatches('/[^a-z0-9]+/', ' ')->squish()->toString();
+        $value = Str::of($name)->ascii()->lower()->replaceMatches('/[^a-z0-9]+/', ' ')->squish()->toString();
+        $tokens = collect(explode(' ', $value))->map(fn ($token) => match ($token) {
+            'db' => 'dumbbell',
+            'flys', 'flies' => 'fly',
+            'pushdowns' => 'pushdown',
+            'pullovers' => 'pullover',
+            'dips' => 'dip',
+            'rows' => 'row',
+            'shrugs' => 'shrug',
+            'farmers' => 'farmer',
+            default => $token,
+        });
+
+        return $tokens->implode(' ');
+    }
+
+    private function candidateQuery(User $user): Builder
+    {
+        return Exercise::query()
+            ->with('aliases')
+            ->withCount(['workoutEntries as athlete_usage_count' => fn ($query) => $query->whereHas('workout', fn ($query) => $query->where('user_id', $user->id))])
+            ->addSelect(['athlete_last_used_at' => Workout::query()
+                ->select('workouts.date')
+                ->join('workout_entries', 'workout_entries.workout_id', '=', 'workouts.id')
+                ->whereColumn('workout_entries.exercise_id', 'exercises.id')
+                ->where('workouts.user_id', $user->id)
+                ->orderByDesc('workouts.date')
+                ->limit(1),
+            ]);
+    }
+
+    private function resolution(
+        string $query,
+        $candidates,
+        string $matchType,
+        string $reason,
+        float $confidence,
+    ): array {
+        return [
+            'query' => $query,
+            'resolved' => $candidates->count() === 1,
+            'match_type' => $matchType,
+            'reason' => $candidates->count() === 1 ? $reason : 'Several confirmed candidates matched; choose explicitly.',
+            'confidence' => $candidates->count() === 1 ? $confidence : 0.0,
+            'candidates' => $candidates
+                ->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))
+                ->values()
+                ->all(),
+        ];
     }
 
     private function serializeEntry(WorkoutEntry $entry): array

@@ -49,14 +49,55 @@ class GymRalphController extends Controller
     public function resolveExercises(Request $request, GymRalphIntegration $integration)
     {
         $data = $request->validate([
-            'names' => ['required', 'array', 'min:1', 'max:50'],
+            'names' => ['nullable', 'array', 'min:1', 'max:50', 'required_without:exercise_ids'],
             'names.*' => ['required', 'string', 'max:100'],
+            'exercise_ids' => ['nullable', 'array', 'min:1', 'max:50', 'required_without:names'],
+            'exercise_ids.*' => ['required', 'integer', 'min:1'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:10'],
         ]);
 
         return response()->json(['data' => $integration->resolveExercises(
-            $request->user(), $data['names'], $data['limit'] ?? 5
+            $request->user(),
+            $data['names'] ?? [],
+            $data['limit'] ?? 5,
+            $data['exercise_ids'] ?? [],
         )]);
+    }
+
+    public function registerExerciseAlias(Request $request, GymRalphIntegration $integration)
+    {
+        $data = $request->validate([
+            'alias' => ['required', 'string', 'min:2', 'max:100'],
+            'exercise_id' => ['required', 'integer', 'exists:exercises,id'],
+            'confirmed' => ['required', 'accepted'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+        $exercise = Exercise::query()
+            ->whereKey($data['exercise_id'])
+            ->whereRaw("LOWER(exercise_name) NOT LIKE '%deprecated%'")
+            ->firstOrFail();
+        $normalized = $integration->normalize($data['alias']);
+        $alias = $request->user()->exerciseAliases()->updateOrCreate(
+            ['normalized_alias' => $normalized],
+            [
+                'exercise_id' => $exercise->id,
+                'alias' => $data['alias'],
+                'source' => 'confirmed_by_athlete',
+                'confirmed_at' => now(),
+                'notes' => $data['notes'] ?? null,
+            ],
+        );
+
+        return response()->json([
+            'alias_id' => $alias->id,
+            'save_status' => $alias->wasRecentlyCreated ? 'created' : 'updated',
+            'data' => [
+                'alias' => $alias->alias,
+                'normalized_alias' => $alias->normalized_alias,
+                'exercise' => $integration->serializeExercise($exercise->load('aliases')),
+                'confirmed_at' => $alias->confirmed_at?->toISOString(),
+            ],
+        ], $alias->wasRecentlyCreated ? 201 : 200);
     }
 
     public function exerciseHistory(Request $request, Exercise $exercise, GymRalphIntegration $integration)
@@ -132,6 +173,37 @@ class GymRalphController extends Controller
         ], $measurement->wasRecentlyCreated ? 201 : 200);
     }
 
+    public function measurementHistory(Request $request)
+    {
+        $data = $request->validate([
+            'type' => ['nullable', 'string', 'max:40'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:365'],
+        ]);
+        $measurements = $request->user()->bodyMeasurements()
+            ->when($data['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
+            ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '>=', $date))
+            ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '<=', $date))
+            ->latest('measured_at')
+            ->limit($data['limit'] ?? 100)
+            ->get();
+
+        return response()->json([
+            'data' => $measurements->map(fn ($measurement) => [
+                'measurement_id' => $measurement->id,
+                'measured_at' => $measurement->measured_at?->toISOString(),
+                'type' => $measurement->type,
+                'value' => $measurement->value,
+                'unit' => $measurement->unit,
+                'source' => $measurement->source,
+                'conditions' => $measurement->conditions,
+                'notes' => $measurement->notes,
+            ]),
+            'count' => $measurements->count(),
+        ]);
+    }
+
     public function recordActivity(Request $request)
     {
         $data = $request->validate([
@@ -162,6 +234,43 @@ class GymRalphController extends Controller
             'save_status' => $activity->wasRecentlyCreated ? 'created' : 'updated',
             'data' => $activity,
         ], $activity->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function activityHistory(Request $request)
+    {
+        $data = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'source' => ['nullable', 'string', 'max:64'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:365'],
+        ]);
+        $activities = $request->user()->dailyActivities()
+            ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('date', '>=', $date))
+            ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('date', '<=', $date))
+            ->when($data['source'] ?? null, fn ($query, $source) => $query->where('source', $source))
+            ->latest('date')
+            ->limit($data['limit'] ?? 100)
+            ->get();
+
+        return response()->json([
+            'data' => $activities->map(fn ($activity) => [
+                'activity_id' => $activity->id,
+                'date' => $activity->date?->toDateString(),
+                'steps' => $activity->steps,
+                'step_goal' => $activity->step_goal,
+                'distance' => $activity->distance,
+                'distance_unit' => $activity->distance_unit,
+                'active_minutes' => $activity->active_minutes,
+                'walking_duration_seconds' => $activity->walking_duration_seconds,
+                'estimated_calories' => $activity->estimated_calories,
+                'source' => $activity->source,
+                'goal_completed' => $activity->steps !== null
+                    && $activity->step_goal !== null
+                    && $activity->steps >= $activity->step_goal,
+                'notes' => $activity->notes,
+            ]),
+            'count' => $activities->count(),
+        ]);
     }
 
     private function workoutRules(Request $request, bool $creating): array

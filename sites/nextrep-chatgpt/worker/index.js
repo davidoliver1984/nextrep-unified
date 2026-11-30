@@ -75,9 +75,24 @@ const tools = [
       type: "object",
       properties: {
         names: { type: "array", minItems: 1, maxItems: 50, items: { type: "string" } },
+        exercise_ids: { type: "array", minItems: 1, maxItems: 50, items: { type: "integer", minimum: 1 } },
         limit: { type: "integer", minimum: 1, maximum: 10 },
       },
-      required: ["names"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "register_exercise_alias",
+    description: "Register or update an athlete-specific exercise alias only after the athlete explicitly confirms the canonical exercise mapping.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        alias: { type: "string", minLength: 2, maxLength: 100 },
+        exercise_id: { type: "integer", minimum: 1 },
+        confirmed: { type: "boolean", const: true },
+        notes: { type: ["string", "null"], maxLength: 2000 },
+      },
+      required: ["alias", "exercise_id", "confirmed"],
       additionalProperties: false,
     },
   },
@@ -170,6 +185,20 @@ const tools = [
     },
   },
   {
+    name: "get_body_measurement_history",
+    description: "Retrieve stored bodyweight, waist, and imported body-composition measurements with optional type and date filters.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        type: { type: "string" },
+        from: { type: "string", format: "date" },
+        to: { type: "string", format: "date" },
+        limit: { type: "integer", minimum: 1, maximum: 365 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "record_daily_activity",
     description: "Create or update daily steps and related activity values for a date and source.",
     inputSchema: {
@@ -187,6 +216,20 @@ const tools = [
         notes: { type: ["string", "null"] },
       },
       required: ["date"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_daily_activity",
+    description: "Retrieve stored daily steps and activity history with optional date and source filters.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", format: "date" },
+        to: { type: "string", format: "date" },
+        source: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 365 },
+      },
       additionalProperties: false,
     },
   },
@@ -224,7 +267,9 @@ const page = `<!doctype html>
         <h2>Plugin tools</h2>
         <div class="tool"><code>get_current_training_programme</code><span class="badge">Read</span></div>
         <div class="tool"><code>resolve_exercises · get_workout_history · get_workout · get_exercise_history</code><span class="badge">Read</span></div>
+        <div class="tool"><code>register_exercise_alias</code><span class="badge">Write</span></div>
         <div class="tool"><code>submit_workout_session · update_workout_session</code><span class="badge">Write</span></div>
+        <div class="tool"><code>get_body_measurement_history · get_daily_activity</code><span class="badge">Read</span></div>
         <div class="tool"><code>record_body_measurement · record_daily_activity</code><span class="badge">Write</span></div>
       </section>
       <footer>Access is limited by the Site and NextRep credentials configured for this deployment.</footer>
@@ -330,6 +375,14 @@ async function callTool(name, args, env) {
     return toolResult({ resolutions: payload.data || [] });
   }
 
+  if (name === "register_exercise_alias") {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/exercise-aliases", {
+      method: "PUT",
+      body: JSON.stringify(args),
+    });
+    return toolResult(payload);
+  }
+
   if (name === "get_workout_history") {
     const query = queryString(args, ["date", "from", "to", "exercise_id", "programme_id", "training_phase", "limit"]);
     const payload = await nextRepRequest(env, `/api/integrations/chatgpt/workouts${query}`);
@@ -384,12 +437,24 @@ async function callTool(name, args, env) {
     return toolResult(payload);
   }
 
+  if (name === "get_body_measurement_history") {
+    const query = queryString(args, ["type", "from", "to", "limit"]);
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/measurements${query}`);
+    return toolResult({ measurements: payload.data || [], count: payload.count || 0 });
+  }
+
   if (name === "record_daily_activity") {
     const payload = await nextRepRequest(env, "/api/integrations/chatgpt/daily-activity", {
       method: "PUT",
       body: JSON.stringify(args),
     });
     return toolResult(payload);
+  }
+
+  if (name === "get_daily_activity") {
+    const query = queryString(args, ["from", "to", "source", "limit"]);
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/daily-activity${query}`);
+    return toolResult({ activities: payload.data || [], count: payload.count || 0 });
   }
 
   return toolResult({ error: "unknown_tool", message: `Unknown tool: ${name}` }, true);

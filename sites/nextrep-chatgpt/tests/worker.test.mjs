@@ -28,13 +28,16 @@ test("lists the read and write tools", async () => {
     [
       "get_current_training_programme",
       "resolve_exercises",
+      "register_exercise_alias",
       "get_workout_history",
       "get_workout",
       "get_exercise_history",
       "submit_workout_session",
       "update_workout_session",
       "record_body_measurement",
+      "get_body_measurement_history",
       "record_daily_activity",
+      "get_daily_activity",
     ],
   );
 });
