@@ -108,7 +108,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
-          port: 7822
+          port: 22
           script: |
             set -e
             cd "$HOME/dolved.com/nextrep/api"
