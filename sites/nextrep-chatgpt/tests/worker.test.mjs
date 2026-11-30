@@ -40,6 +40,18 @@ test("lists the read and write tools", async () => {
       "get_daily_activity",
     ],
   );
+  const submit = payload.result.tools.find((tool) => tool.name === "submit_workout_session");
+  const update = payload.result.tools.find((tool) => tool.name === "update_workout_session");
+  assert.deepEqual(submit.annotations, {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+  assert.equal(submit.inputSchema.properties.confirmed.const, true);
+  assert.ok(submit.inputSchema.required.includes("confirmed"));
+  assert.equal(update.annotations.destructiveHint, true);
+  assert.ok(update.inputSchema.required.includes("confirmed"));
 });
 
 test("rejects MCP calls without a Sites identity", async () => {
@@ -75,6 +87,7 @@ test("returns a structured idempotent save result", async (context) => {
     params: {
       name: "submit_workout_session",
       arguments: {
+        confirmed: true,
         idempotency_key: "gym-ralph-2026-11-30",
         title: "Strength session",
         date: "2026-11-30",
@@ -92,6 +105,36 @@ test("returns a structured idempotent save result", async (context) => {
     save_status: "created",
     idempotency_key: "gym-ralph-2026-11-30",
   });
+});
+
+test("rejects unconfirmed workout writes before calling NextRep", async (context) => {
+  const originalFetch = globalThis.fetch;
+  context.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => {
+    assert.fail("Unconfirmed writes must not reach NextRep");
+  };
+
+  for (const [name, arguments_] of [
+    ["submit_workout_session", {
+      idempotency_key: "unconfirmed-session",
+      title: "Unconfirmed session",
+      date: "2026-11-30",
+      entries: [{ exercise_id: 1, sets: [{ weight: 100, repetitions: 5 }] }],
+    }],
+    ["update_workout_session", { workout_id: 680, notes: "Unconfirmed change" }],
+  ]) {
+    const response = await worker.fetch(mcpRequest({
+      jsonrpc: "2.0",
+      id: 20,
+      method: "tools/call",
+      params: { name, arguments: arguments_ },
+    }), {
+      NEXTREP_API_BASE_URL: "https://nextrep.example/",
+      NEXTREP_API_TOKEN: "secret-token",
+    }, {});
+    const payload = await response.json();
+    assert.equal(payload.result.isError, true);
+  }
 });
 
 test("proxies filtered workout history", async (context) => {

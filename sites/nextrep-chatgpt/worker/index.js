@@ -39,6 +39,11 @@ const entrySchema = {
 };
 
 const workoutProperties = {
+  confirmed: {
+    type: "boolean",
+    const: true,
+    description: "Must be true only after the athlete explicitly confirms this exact workout write.",
+  },
   idempotency_key: { type: "string", minLength: 8, maxLength: 100 },
   title: { type: "string", minLength: 3, maxLength: 255 },
   date: { type: "string", format: "date" },
@@ -67,6 +72,7 @@ const tools = [
       properties: {},
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "resolve_exercises",
@@ -80,6 +86,7 @@ const tools = [
       },
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "register_exercise_alias",
@@ -95,6 +102,7 @@ const tools = [
       required: ["alias", "exercise_id", "confirmed"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_workout_history",
@@ -112,6 +120,7 @@ const tools = [
       },
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_workout",
@@ -122,6 +131,7 @@ const tools = [
       required: ["workout_id"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_exercise_history",
@@ -137,21 +147,23 @@ const tools = [
       required: ["exercise_id"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "submit_workout_session",
     description:
-      "Save one completed workout in NextRep. Reuse the same idempotency key when retrying the same session.",
+      "Save one completed workout in NextRep only after the athlete explicitly confirms the exact write. Reuse the same idempotency key when retrying the same session.",
     inputSchema: {
       type: "object",
       properties: workoutProperties,
-      required: ["idempotency_key", "title", "date", "entries"],
+      required: ["confirmed", "idempotency_key", "title", "date", "entries"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "update_workout_session",
-    description: "Amend an existing workout using stable workout, entry, and set IDs. Can add, correct, or remove sets without creating a second session.",
+    description: "Amend an existing workout only after the athlete explicitly confirms the exact changes. Uses stable workout, entry, and set IDs and can add, correct, or remove sets without creating a second session.",
     inputSchema: {
       type: "object",
       properties: {
@@ -161,9 +173,10 @@ const tools = [
         delete_entry_ids: { type: "array", items: { type: "integer", minimum: 1 } },
         delete_set_ids: { type: "array", items: { type: "integer", minimum: 1 } },
       },
-      required: ["workout_id"],
+      required: ["workout_id", "confirmed"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "record_body_measurement",
@@ -183,6 +196,7 @@ const tools = [
       required: ["idempotency_key", "measured_at", "type", "value", "unit"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_body_measurement_history",
@@ -197,6 +211,7 @@ const tools = [
       },
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "record_daily_activity",
@@ -218,6 +233,7 @@ const tools = [
       required: ["date"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_daily_activity",
@@ -232,6 +248,7 @@ const tools = [
       },
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
@@ -341,6 +358,7 @@ async function nextRepRequest(env, path, init = {}) {
 
 function validSubmission(args) {
   return args
+    && args.confirmed === true
     && typeof args.idempotency_key === "string"
     && args.idempotency_key.length >= 8
     && typeof args.title === "string"
@@ -404,7 +422,7 @@ async function callTool(name, args, env) {
     if (!validSubmission(args)) {
       return toolResult({
         error: "invalid_arguments",
-        message: "A valid idempotency key, title, date, and at least one entry are required.",
+        message: "Explicit athlete confirmation plus a valid idempotency key, title, date, and at least one entry are required.",
       }, true);
     }
 
@@ -421,6 +439,12 @@ async function callTool(name, args, env) {
   }
 
   if (name === "update_workout_session") {
+    if (args.confirmed !== true) {
+      return toolResult({
+        error: "confirmation_required",
+        message: "The athlete must explicitly confirm the exact workout amendment before it can be saved.",
+      }, true);
+    }
     const { workout_id: workoutId, ...body } = args;
     const payload = await nextRepRequest(env, `/api/integrations/chatgpt/workouts/${workoutId}`, {
       method: "PATCH",

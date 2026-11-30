@@ -24,6 +24,7 @@ class GymRalphIntegrationTest extends TestCase
         Sanctum::actingAs($user, ['mcp:write']);
 
         $payload = [
+            'confirmed' => true,
             'idempotency_key' => 'gym-ralph-heavy-push-example',
             'title' => 'Heavy Push',
             'date' => '2026-11-30',
@@ -124,6 +125,7 @@ class GymRalphIntegrationTest extends TestCase
 
         $setId = $entry->setRecords()->sole()->id;
         $this->patchJson("/api/integrations/chatgpt/workouts/{$workout->id}", [
+            'confirmed' => true,
             'entries' => [[
                 'entry_id' => $entry->id,
                 'exercise_id' => $exercise->id,
@@ -138,6 +140,38 @@ class GymRalphIntegrationTest extends TestCase
             ->assertJsonPath('data.entries.0.sets.0.weight', 28);
 
         $this->assertDatabaseHas('workout_sets', ['id' => $setId, 'weight' => 28, 'repetitions' => 8]);
+    }
+
+    public function test_workout_writes_require_explicit_confirmation(): void
+    {
+        $user = User::factory()->create();
+        $exercise = Exercise::factory()->create();
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $payload = [
+            'idempotency_key' => 'unconfirmed-gym-ralph-session',
+            'title' => 'Unconfirmed session',
+            'date' => '2026-11-30',
+            'entries' => [[
+                'exercise_id' => $exercise->id,
+                'sets' => [['weight' => 50, 'repetitions' => 5]],
+            ]],
+        ];
+
+        $this->postJson('/api/integrations/chatgpt/workouts/v2', $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('confirmed');
+        $this->assertDatabaseCount('workouts', 0);
+
+        $workout = Workout::factory()->for($user)->create(['title' => 'Original title']);
+        $this->patchJson("/api/integrations/chatgpt/workouts/{$workout->id}", [
+            'title' => 'Changed without confirmation',
+        ])->assertUnprocessable()->assertJsonValidationErrors('confirmed');
+
+        $this->assertDatabaseHas('workouts', [
+            'id' => $workout->id,
+            'title' => 'Original title',
+        ]);
     }
 
     public function test_body_measurements_and_daily_activity_are_idempotent_or_updated(): void

@@ -278,6 +278,7 @@ class GymRalphController extends Controller
         $required = $creating ? 'required' : 'sometimes';
 
         return [
+            'confirmed' => ['required', 'accepted'],
             'idempotency_key' => [$required, 'string', 'min:8', 'max:100'],
             'title' => [$required, 'string', 'min:3', 'max:255'],
             'date' => [$required, 'date'],
