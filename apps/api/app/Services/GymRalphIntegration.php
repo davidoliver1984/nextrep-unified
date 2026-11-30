@@ -122,9 +122,43 @@ class GymRalphIntegration
             $normalized = $this->normalize($name);
             $terms = collect(explode(' ', $normalized))->filter(fn ($term) => strlen($term) >= 2)->values();
 
-            $candidates = Exercise::query()
+            $query = fn () => Exercise::query()
                 ->with('aliases')
-                ->withCount(['aliases as exact_alias_match' => fn ($query) => $query->where('normalized_alias', $normalized)])
+                ->withCount(['workoutEntries as athlete_usage_count' => fn ($query) => $query->whereHas('workout', fn ($query) => $query->where('user_id', $user->id))]);
+
+            $canonical = $query()
+                ->whereRaw('LOWER(TRIM(exercise_name)) = ?', [$normalized])
+                ->orderByDesc('athlete_usage_count')
+                ->get();
+
+            if ($canonical->isNotEmpty()) {
+                return [
+                    'query' => $name,
+                    'resolved' => $canonical->count() === 1,
+                    'match_type' => 'exact_canonical',
+                    'candidates' => $canonical
+                        ->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))
+                        ->all(),
+                ];
+            }
+
+            $aliases = $query()
+                ->whereHas('aliases', fn ($query) => $query->where('normalized_alias', $normalized))
+                ->orderByDesc('athlete_usage_count')
+                ->get();
+
+            if ($aliases->isNotEmpty()) {
+                return [
+                    'query' => $name,
+                    'resolved' => $aliases->count() === 1,
+                    'match_type' => 'exact_alias',
+                    'candidates' => $aliases
+                        ->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))
+                        ->all(),
+                ];
+            }
+
+            $candidates = $query()
                 ->withCount(['aliases as alias_match_count' => function ($query) use ($terms) {
                     $query->where(function ($query) use ($terms) {
                         foreach ($terms as $term) {
@@ -132,7 +166,6 @@ class GymRalphIntegration
                         }
                     });
                 }])
-                ->withCount(['workoutEntries as athlete_usage_count' => fn ($query) => $query->whereHas('workout', fn ($query) => $query->where('user_id', $user->id))])
                 ->where(function ($query) use ($normalized, $terms) {
                     $query->whereRaw('LOWER(exercise_name) = ?', [$normalized])
                         ->orWhereHas('aliases', fn ($query) => $query->where('normalized_alias', $normalized));
@@ -141,15 +174,15 @@ class GymRalphIntegration
                             ->orWhereHas('aliases', fn ($query) => $query->where('normalized_alias', 'like', "%{$term}%"));
                     }
                 })
-                ->orderByDesc('exact_alias_match')
-                ->orderByDesc('athlete_usage_count')
                 ->orderByDesc('alias_match_count')
+                ->orderByDesc('athlete_usage_count')
                 ->limit($limit)
                 ->get();
 
             return [
                 'query' => $name,
-                'resolved' => $candidates->count() === 1,
+                'resolved' => false,
+                'match_type' => $candidates->isEmpty() ? 'none' : 'fuzzy',
                 'candidates' => $candidates->map(fn (Exercise $exercise) => $this->serializeExercise($exercise))->all(),
             ];
         })->all();
@@ -196,6 +229,7 @@ class GymRalphIntegration
                 'termination_reason' => $set->termination_reason,
                 'range_of_motion_notes' => $set->range_of_motion_notes,
                 'notes' => $set->notes,
+                'legacy_grouped' => (bool) $set->legacy_grouped,
             ])->all()
             : collect(range(1, max(1, $entry->sets)))->map(fn ($number) => [
                 'set_id' => null,
@@ -218,6 +252,7 @@ class GymRalphIntegration
                 'termination_reason' => null,
                 'range_of_motion_notes' => null,
                 'notes' => null,
+                'legacy_grouped' => true,
             ])->all();
 
         return [

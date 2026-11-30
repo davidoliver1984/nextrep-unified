@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Actions\WorkoutSets\BackfillLegacyWorkoutSets;
 use App\Models\Exercise;
 use App\Models\ExerciseAlias;
 use App\Models\User;
@@ -82,6 +83,14 @@ class GymRalphIntegrationTest extends TestCase
         Sanctum::actingAs($user, ['mcp:read', 'mcp:write']);
         $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['Incline DB']])
             ->assertOk()
+            ->assertJsonPath('data.0.resolved', true)
+            ->assertJsonPath('data.0.match_type', 'exact_alias')
+            ->assertJsonPath('data.0.candidates.0.exercise_id', $exercise->id);
+
+        $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['Incline Dumbbell Press']])
+            ->assertOk()
+            ->assertJsonPath('data.0.resolved', true)
+            ->assertJsonPath('data.0.match_type', 'exact_canonical')
             ->assertJsonPath('data.0.candidates.0.exercise_id', $exercise->id);
 
         $this->getJson('/api/integrations/chatgpt/workouts?date=2026-11-30')
@@ -131,5 +140,30 @@ class GymRalphIntegrationTest extends TestCase
 
         $this->assertDatabaseCount('body_measurements', 1);
         $this->assertDatabaseHas('daily_activities', ['steps' => 8000]);
+    }
+
+    public function test_legacy_grouped_entries_receive_stable_set_identifiers(): void
+    {
+        $user = User::factory()->create();
+        $exercise = Exercise::factory()->create();
+        $workout = Workout::factory()->for($user)->create();
+        $entry = WorkoutEntry::factory()->for($workout)->for($exercise)->create([
+            'sets' => 2,
+            'reps' => 8,
+            'weight' => 65,
+        ]);
+
+        $created = app(BackfillLegacyWorkoutSets::class)->handle();
+
+        $this->assertSame(2, $created);
+        $sets = $entry->setRecords()->get();
+        $this->assertCount(2, $sets);
+        $this->assertNotNull($sets[0]->id);
+        $this->assertNotNull($sets[1]->id);
+        $this->assertTrue((bool) $sets[0]->legacy_grouped);
+        $this->assertSame(65.0, (float) $sets[0]->weight);
+        $this->assertSame(8, $sets[0]->repetitions);
+
+        $this->assertSame(0, app(BackfillLegacyWorkoutSets::class)->handle());
     }
 }
