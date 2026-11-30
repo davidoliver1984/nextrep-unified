@@ -228,6 +228,14 @@ For each new finding, use:
 - **Status:** Open / Accepted / Implemented / Rejected
 ```
 
+### 2026-11-30 — The Late Dips Problem
+
+- **Observation:** The athlete frequently declares a workout finished before performing additional dips.
+- **V2 requirement:** Completed workouts must remain amendable without creating duplicate sessions.
+- **Acceptance criteria:** Additional dips are appended to the original workout, with existing sets, notes and history preserved.
+- **Design principle:** Workout completion should not prevent spontaneous additional training.
+- **Athlete-specific observation:** Never assume he's finished until the fucking dips are done.
+
 ## Access and ownership
 
 The repository copy is the canonical journal. The NextRep Gym Ralph connector currently exposes training, programme, exercise-resolution, measurement, activity, workout creation, and workout amendment tools, but it does **not** expose arbitrary repository-file read/write tools. Therefore Gym Ralph cannot independently append to this Markdown file through the NextRep connector alone.
