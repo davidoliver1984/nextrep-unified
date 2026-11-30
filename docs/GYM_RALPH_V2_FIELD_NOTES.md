@@ -1,0 +1,245 @@
+# NextRep V2 — Gym Ralph Field Notes
+
+> A living field journal for observations discovered through real training, conversational coaching, and the NextRep integration.
+
+**Status:** Active  
+**Started:** 30 November 2026  
+**Primary repository:** `davidoliver1984/nextrep-unified`  
+**Maintainers:** Athlete/Founder, Gym Ralph, and Dev Ralph  
+**First design principle:** The software should adapt to the athlete, not the athlete to the software.
+
+## Purpose
+
+Capture evidence from day-to-day use before it gets flattened into a generic feature backlog. Each note should distinguish:
+
+- what actually happened;
+- what the athlete intended;
+- what NextRep stored;
+- what the UI displayed;
+- what Gym Ralph inferred or decided;
+- the smallest useful V2 improvement or acceptance test.
+
+This file is a product and domain journal, not an authority to change training data, programme structure, or application code. Gym Ralph should continue to request explicit confirmation before writes and amendments.
+
+## Integration facts and invariants
+
+### Canonical exercises and athlete aliases
+
+Conversational names must resolve to stable canonical exercise IDs. Never guess when several candidates exist. Athlete-specific aliases should only be saved after the athlete explicitly confirms the mapping.
+
+| Conversational name | Canonical exercise | ID | Observed resolution on 30 Nov 2026 |
+|---|---|---:|---|
+| Smith bench | Smith machine bench press | 1054 | Correct canonical candidate, but still returned as fuzzy/unconfirmed; register the athlete alias after explicit confirmation. |
+| V-bar pushdown | V-Bar Triceps Pushdown | 3015 | Confirmed athlete alias; resolves exactly. |
+| farmers | Farmer’s Walk | 3005 | Confirmed athlete alias; resolves exactly. |
+| incline DB | Incline dumbbell bench press | 1109 | Correct historical exercise, but the short phrase still returned fuzzy/unconfirmed; candidate for an explicitly confirmed alias. |
+| upright dips | Bodyweight Triceps Dip | 2968 | Confirmed athlete alias; resolves exactly. |
+
+V2 implication: aliases belong to the athlete, point to canonical IDs, retain confirmation/provenance metadata, and should be available consistently to search, logging, templates, and coaching endpoints.
+
+### Set grouping
+
+Group only **identical consecutive sets**. “Identical” means the set fields relevant to the exercise and display are the same, including weight, repetitions or duration, set type, weight convention, side, and other meaningful qualifiers.
+
+Do not group merely because the exercise is the same. Do not group identical sets separated by a different set. Preserve performance order.
+
+Observed V1 compatibility convention: separate entries were required when weight, repetitions, or set type differed. A workout amendment expanded nine grouped exercise entries into 17 display entries while preserving the actual set count.
+
+V2 acceptance examples:
+
+- `26 kg × 11`, then `26 kg × 6` → two displayed rows.
+- `35 kg × 11`, then `35 kg × 7` → two displayed rows.
+- two consecutive, otherwise identical `24 kg × 10` working sets → may display as `2 × 10`.
+- identical sets separated by a warm-up, drop set, or different performance → must not be merged across the interruption.
+
+### Set types and display semantics
+
+- Warm-up sets need a visible **WU** badge and must remain distinguishable from working volume.
+- Bodyweight sets should display **BW**, not `0 kg`, blank weight, or an inferred external load.
+- Added weight, assistance, total load, per-hand load, machine setting, and pure bodyweight are different conventions and must not be collapsed.
+- Timed work must display its duration. The 30 November farmer’s carry was stored correctly as one 85-second effort but the UI displayed `1×0`; expected display is `1×85s`.
+- Duration, distance, repetitions, and load should be first-class dimensions rather than forcing every set through a reps-and-weight presentation.
+
+### Notes at three levels
+
+Notes need stable, independently readable and writable homes:
+
+1. **Session notes** — overall context, substitutions, energy, recovery, and session-wide events.
+2. **Exercise-entry notes** — technique, pain, equipment, coaching cues, and why the exercise changed.
+3. **Set notes** — exact performance context such as a painless tweak, failed or partial reps, range of motion, termination reason, or load convention.
+
+Retrieval should preserve all three levels without concatenating away their scope. Amendments must not silently erase notes on untouched records.
+
+### Idempotency, amendments, and stable IDs
+
+- Submitting the same confirmed session again with the same idempotency key must return the original workout rather than create a duplicate.
+- Retrying after a timeout or uncertain response must be safe.
+- Amendments must update the existing workout by stable workout, entry, and set IDs.
+- Adding late exercises or correcting a set must not create a second session.
+- Unchanged entries, sets, notes, provenance, and timestamps should survive an amendment.
+- Deleting a set or entry must be explicit, reviewable, and addressed by stable ID.
+- Amendment idempotency needs the same deliberate retry testing as creation.
+
+Observed on 30 November: workout `681` was amended successfully without duplication. Its workout ID and notes were preserved. Replacing grouped entries changed individual entry and set IDs. This exposes a V2 requirement: legacy set IDs and cross-version references need an explicit migration/redirect story rather than accidental identity loss.
+
+### Explicit workout completion
+
+“Save what we have”, “I’m finished”, and “the workout is complete” are distinct conversational states. V2 should represent at least planned, in progress, completed, and void, and require an explicit completion event.
+
+Completion must remain amendable. If the athlete adds work after completion — especially the inevitable late dips — update the same workout, preserve its history, and record that completion was reopened or amended. Never invent a second workout solely because the first was already marked complete.
+
+Acceptance scenario: the athlete confirms a completed session, then reports three late dip sets. Gym Ralph presents the exact amendment for confirmation; NextRep appends the dips to the original workout; the workout remains completed; the audit trail records the late addition; no duplicate session appears.
+
+## Coaching context endpoint
+
+Gym Ralph should be able to retrieve a compact, authoritative context bundle for the current coaching decision rather than reconstruct it from many unrelated calls. Candidate content:
+
+- current programme, template, phase, and session intent;
+- recent performances for planned exercises;
+- athlete aliases and canonical IDs;
+- active progression decisions and next-review dates;
+- recent pain, recovery, and substitution notes;
+- bodyweight trend and relevant body-composition context;
+- recent steps/activity when it affects recovery;
+- provenance and freshness for every imported signal;
+- explicit gaps or uncertainty, never silently fabricated context.
+
+The endpoint should be coaching-oriented without becoming a second source of truth. Stable IDs must link every summary back to its underlying records.
+
+## Template and programme management
+
+V2 should treat templates as editable plans, not immutable descriptions of what must happen:
+
+- preserve the template/version used for a completed workout;
+- allow substitutions, reordering, added exercises, omitted exercises, and equipment-driven changes;
+- distinguish a one-off workout deviation from an intentional template update;
+- let the athlete promote a successful deviation into the future template explicitly;
+- expose canonical exercise IDs and set intent to agents;
+- avoid rewriting historical sessions when a template changes;
+- support preview, confirmation, and rollback/audit for template edits.
+
+Open design question: should conversational coaches be allowed to propose template diffs directly, with the athlete approving the exact change in the same way workout writes are confirmed?
+
+## Provenance and the unified daily timeline
+
+Training, measurements, activity, and photos should appear together while retaining source-specific truth.
+
+| Data | Likely source | Provenance requirements |
+|---|---|---|
+| Bodyweight/body composition | RENPHO import | Original timestamp, metric, unit, source/device, import time, raw value, transformations, duplicate key, and manual corrections. |
+| Steps/activity | StepsApp import | Local date/time zone, steps, distance, active minutes, source, import/update time, and conflict rule when another source covers the same day. |
+| Progress photos | iPhone/Shortcut or manual upload | Original capture time, journal date chosen, source, upload time, file identity/hash where appropriate, and whether the date was exact or user-corrected. |
+| Workout data | Athlete, UI, legacy import, or Gym Ralph | Source, confirmation actor/time, idempotency key, stable IDs, amendments, and legacy mapping. |
+
+Principles:
+
+- Never overwrite raw imported evidence merely to make a cleaner timeline.
+- Make manual corrections additive and auditable.
+- Define deterministic deduplication and conflict rules per source.
+- Record local time zone and distinguish measurement time from import time.
+- Surface stale, partial, missing, and conflicting data to the coach.
+- Keep photo provenance even if the displayed journal date differs from capture date.
+
+## Training decision journal
+
+Record not only what happened, but why a coaching or programming decision was made.
+
+### Decision entry template
+
+#### YYYY-MM-DD — Exercise or programme decision
+
+- **Decision:** What changes or remains the same.
+- **Evidence:** Performances, symptoms, recovery, phase, trend, and relevant history.
+- **Interpretation:** The coaching reasoning, including uncertainty or competing explanations.
+- **Alternatives considered:** Other credible choices and why they were not selected.
+- **Next review:** Date, session, or measurable trigger.
+- **Linked records:** Workout, exercise, set, template, and measurement IDs.
+- **Author/provenance:** Athlete, Gym Ralph, another coach, or system rule.
+- **Supersedes:** Earlier decision ID when applicable.
+
+### Seed decision — 30 November 2026
+
+- **Decision:** Maintain 26 kg on incline dumbbell bench press while reacclimatising to bulk volume.
+- **Evidence:** First set reached 11 repetitions, matching strong pre-cut territory; the second set ended after a painless tweak.
+- **Interpretation:** Performance supports the load, but immediate promotion would ignore the technique/sensation signal and the return to higher volume.
+- **Alternatives considered:** Promote immediately; reduce load; omit further pressing.
+- **Next review:** Next pressing session.
+- **Linked exercise:** Incline dumbbell bench press (`1109`).
+- **Provenance:** Gym Ralph coaching interpretation from the completed 30 November session; athlete confirmation still governs any programme change.
+
+## Real-world acceptance suite
+
+- **Alias safety:** An exact confirmed athlete alias resolves; an ambiguous phrase returns candidates and requires confirmation; no guess is persisted.
+- **Identical consecutive grouping:** Only adjacent sets with matching meaningful fields collapse into a count.
+- **Timed carry UI:** An 85-second farmer’s carry displays `1×85s`, never `1×0`.
+- **Warm-up badge:** A warm-up remains visibly marked after save, retrieval, grouping, and amendment.
+- **Bodyweight display:** A bodyweight dip displays `BW`; added weight and assistance remain distinct.
+- **Three-level notes:** Session, exercise, and set notes round-trip independently and survive unrelated amendments.
+- **Creation idempotency:** Repeated submission with one key yields one workout.
+- **Amendment idempotency:** Repeated identical amendment yields one resulting change and no duplicate records.
+- **Legacy IDs:** Imported or replaced legacy sets remain traceable through explicit mappings.
+- **Late dips:** Exercises reported after completion amend the original completed workout after exact confirmation.
+- **Template deviation:** A substitution affects one workout unless the athlete separately approves a template change.
+- **Provenance:** RENPHO, StepsApp, photo, legacy, UI, and Gym Ralph records expose source and timestamps.
+- **Decision history:** A superseded coaching decision remains readable with evidence and links.
+
+## Product backlog seeded from field use
+
+### High priority
+
+- Native individual-set model with stable identity and presentation-layer grouping.
+- Correct multidimensional set display for reps, duration, distance, bodyweight, assistance, and load conventions.
+- First-class athlete aliases with explicit confirmation and audit metadata.
+- Safe idempotent creation and amendment APIs with stable IDs.
+- Three-level notes that round-trip without loss.
+- Explicit, amendable workout completion and late-entry handling.
+
+### Coaching and intelligence
+
+- Coaching context endpoint.
+- Training decision journal.
+- Progression and promotion suggestions based on complete recent history.
+- Exercise substitution support when equipment or recovery changes the plan.
+- Personal records for load, repetitions, multi-set performance, duration, and distance.
+- Automated weekly reviews that explain conclusions and cite underlying records.
+
+### Platform and UX
+
+- Template/version management with one-off deviations and explicit promotion to the plan.
+- Unified daily timeline across training, body measurements, activity, recovery, nutrition, and photos.
+- Provenance, freshness, conflicts, and correction history visible to athletes and agents.
+- Legacy import mappings and identity-preserving migrations.
+
+## Working protocol for future entries
+
+Append dated observations under this section or extend the relevant topic above. Prefer evidence over aspiration. Include IDs when available, but never secrets, access tokens, or private image contents.
+
+For each new finding, use:
+
+```markdown
+### YYYY-MM-DD — Short title
+
+- **Observed:**
+- **Expected:**
+- **Impact:**
+- **Evidence/IDs:**
+- **V2 candidate:**
+- **Acceptance test:**
+- **Status:** Open / Accepted / Implemented / Rejected
+```
+
+## Access and ownership
+
+The repository copy is the canonical journal. The NextRep Gym Ralph connector currently exposes training, programme, exercise-resolution, measurement, activity, workout creation, and workout amendment tools, but it does **not** expose arbitrary repository-file read/write tools. Therefore Gym Ralph cannot independently append to this Markdown file through the NextRep connector alone.
+
+Until a dedicated field-notes tool or repository connection is available:
+
+1. Gym Ralph should surface a dated field note in the coaching conversation.
+2. The athlete can ask Codex/Dev Ralph to reconcile it into this file.
+3. The repository history remains the audit trail for edits.
+
+Preferred V2 capability: a narrow append/read tool for this journal or, better, a structured field-note resource with Markdown export. It should support idempotency, author/provenance, timestamps, stable note IDs, and explicit links to workouts/exercises/sets without granting the coach unrestricted repository write access.
+
+## Change log
+
+- **2026-11-30:** Journal created and seeded from the first live Gym Ralph ↔ NextRep integration session.
