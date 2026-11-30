@@ -29,6 +29,17 @@ class NextRepServerTest extends TestCase
         ])->assertUnauthorized();
     }
 
+    public function test_integration_routes_return_json_for_unauthenticated_requests(): void
+    {
+        $this->get('/api/integrations/chatgpt/programme')
+            ->assertUnauthorized()
+            ->assertExactJson(['message' => 'Unauthenticated.']);
+
+        $this->post('/mcp/nextrep')
+            ->assertUnauthorized()
+            ->assertExactJson(['message' => 'Unauthenticated.']);
+    }
+
     public function test_the_http_server_advertises_the_two_poc_tools(): void
     {
         Sanctum::actingAs(User::factory()->create(), ['mcp:read', 'mcp:write']);
