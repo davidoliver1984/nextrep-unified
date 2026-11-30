@@ -54,6 +54,7 @@ class GymRalphIntegrationTest extends TestCase
         $response = $this->postJson('/api/integrations/chatgpt/workouts/v2', $payload)
             ->assertCreated()
             ->assertJsonPath('save_status', 'created')
+            ->assertJsonPath('data.journal_id', fn ($journalId) => is_int($journalId) && $journalId > 0)
             ->assertJsonPath('data.entries.0.sets.0.repetitions', 11)
             ->assertJsonPath('data.entries.0.sets.1.repetitions', 6)
             ->assertJsonPath('data.entries.1.sets.0.duration_seconds', 85)
@@ -66,7 +67,39 @@ class GymRalphIntegrationTest extends TestCase
             ->assertJsonPath('save_status', 'already_saved');
 
         $this->assertDatabaseCount('workouts', 1);
+        $this->assertDatabaseCount('journals', 1);
+        $this->assertDatabaseHas('journals', ['user_id' => $user->id, 'date' => '2026-11-30 00:00:00']);
+        $this->assertDatabaseHas('workouts', ['id' => $workoutId, 'journal_id' => $response->json('data.journal_id')]);
         $this->assertDatabaseCount('workout_sets', 3);
+    }
+
+    public function test_an_idempotent_retry_repairs_a_missing_journal_link(): void
+    {
+        $user = User::factory()->create();
+        $exercise = Exercise::factory()->create();
+        $workout = Workout::factory()->for($user)->create([
+            'date' => '2026-11-30',
+            'journal_id' => null,
+            'idempotency_key' => 'gym-ralph-missing-journal',
+        ]);
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $this->postJson('/api/integrations/chatgpt/workouts/v2', [
+            'confirmed' => true,
+            'idempotency_key' => 'gym-ralph-missing-journal',
+            'title' => $workout->title,
+            'date' => '2026-11-30',
+            'entries' => [[
+                'exercise_id' => $exercise->id,
+                'sets' => [['weight' => 50, 'repetitions' => 5]],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('save_status', 'already_saved')
+            ->assertJsonPath('data.journal_id', fn ($journalId) => is_int($journalId) && $journalId > 0);
+
+        $this->assertDatabaseCount('workouts', 1);
+        $this->assertDatabaseCount('journals', 1);
+        $this->assertNotNull($workout->fresh()->journal_id);
     }
 
     public function test_history_resolution_and_amendment_are_scoped_to_the_athlete(): void

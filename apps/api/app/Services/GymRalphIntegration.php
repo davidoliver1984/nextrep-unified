@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Actions\Journals\UpsertJournalForDate;
 use App\Models\Exercise;
 use App\Models\User;
 use App\Models\Workout;
@@ -13,6 +14,10 @@ use Illuminate\Support\Str;
 
 class GymRalphIntegration
 {
+    public function __construct(private readonly UpsertJournalForDate $upsertJournalForDate)
+    {
+    }
+
     public function workoutQuery(User $user): Builder
     {
         return Workout::query()
@@ -26,6 +31,7 @@ class GymRalphIntegration
 
         return [
             'workout_id' => (int) $workout->id,
+            'journal_id' => $workout->journal_id !== null ? (int) $workout->journal_id : null,
             'title' => $workout->title,
             'date' => $workout->date?->toDateString(),
             'started_at' => $workout->started_at,
@@ -51,11 +57,18 @@ class GymRalphIntegration
     {
         return DB::transaction(function () use ($user, $data, $workout) {
             $creating = $workout === null;
+            $workoutDate = $data['date'] ?? $workout?->date?->toDateString();
+            $journal = $workoutDate !== null
+                ? $this->upsertJournalForDate->handle($user, ['date' => $workoutDate])
+                : null;
             $attributes = Arr::only($data, [
                 'title', 'date', 'started_at', 'finished_at', 'duration_seconds', 'timezone',
                 'training_phase', 'workout_template_id', 'status', 'notes', 'recovery_observations',
                 'energy_level', 'difficulty', 'source', 'idempotency_key',
             ]);
+            if ($journal !== null) {
+                $attributes['journal_id'] = $journal->id;
+            }
 
             if ($creating) {
                 $workout = $user->workouts()->firstOrCreate(
@@ -63,6 +76,10 @@ class GymRalphIntegration
                     Arr::except($attributes, ['idempotency_key']),
                 );
                 if (! $workout->wasRecentlyCreated) {
+                    if ($journal !== null && $workout->journal_id === null) {
+                        $workout->update(['journal_id' => $journal->id]);
+                    }
+
                     return ['workout' => $workout, 'status' => 'already_saved'];
                 }
             } else {
