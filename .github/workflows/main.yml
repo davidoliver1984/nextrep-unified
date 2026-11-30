@@ -113,6 +113,16 @@ jobs:
             set -e
             cd "$HOME/dolved.com/nextrep/api"
 
+            for file in \
+              app/Services/GymRalphIntegration.php \
+              app/Models/ExerciseAlias.php \
+              app/Models/UserExerciseAlias.php \
+              app/Models/WorkoutSet.php
+            do
+              test -f "$file"
+              php -l "$file"
+            done
+
             composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 
             mkdir -p \
