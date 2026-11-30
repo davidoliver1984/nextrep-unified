@@ -265,3 +265,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 - **Acceptance test:** Append returns a stable note ID and GitHub commit SHA; retrying the same idempotency key creates no duplicate; get_field_notes returns the canonical journal.
 - **Status:** Implemented
 - **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
+
+<!-- nextrep-gym-ralph-field-note:cc97b68f-b2f8-4dc7-8d87-e7d03404007a -->
+### 2026-11-30 — The Mandatory Dips Problem — field test
+
+- **Note ID:** `cc97b68f-b2f8-4dc7-8d87-e7d03404007a`
+- **Category:** UX
+- **Observed:** Athlete frequently adds upright dips after declaring a workout finished.
+- **Expected:** Allow confirmed late additions to the same completed workout.
+- **Impact:** Avoid duplicate workouts and missing training volume.
+- **Evidence/IDs:** Workout 681 contains 12 slow upright dips; late additions are a recurring conversational pattern, not a verified post-save addition to workout 681.
+- **V2 candidate:** Offer an add-to-completed-session workflow with explicit confirmation and an audit trail.
+- **Acceptance test:** Append late dips to the original workout ID; preserve prior sets, notes and completed status; retry without duplicates.
+- **Status:** Open
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
