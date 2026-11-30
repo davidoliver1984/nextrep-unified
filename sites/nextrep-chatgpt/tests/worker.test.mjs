@@ -25,7 +25,17 @@ test("lists the read and write tools", async () => {
 
   assert.deepEqual(
     payload.result.tools.map((tool) => tool.name),
-    ["get_current_training_programme", "submit_workout_session"],
+    [
+      "get_current_training_programme",
+      "resolve_exercises",
+      "get_workout_history",
+      "get_workout",
+      "get_exercise_history",
+      "submit_workout_session",
+      "update_workout_session",
+      "record_body_measurement",
+      "record_daily_activity",
+    ],
   );
 });
 
@@ -46,11 +56,11 @@ test("returns a structured idempotent save result", async (context) => {
   });
 
   globalThis.fetch = async (url, options) => {
-    assert.equal(url, "https://nextrep.example/api/integrations/chatgpt/workouts");
+    assert.equal(url, "https://nextrep.example/api/integrations/chatgpt/workouts/v2");
     assert.equal(options.headers.authorization, "Bearer secret-token");
 
     return Response.json({
-      data: { id: 42 },
+      workout_id: 42,
       save_status: "created",
     }, { status: 201 });
   };
@@ -65,7 +75,7 @@ test("returns a structured idempotent save result", async (context) => {
         idempotency_key: "gym-ralph-2026-11-30",
         title: "Strength session",
         date: "2026-11-30",
-        entries: [{ exercise_id: 1, sets: 3, reps: 5, weight: 100 }],
+        entries: [{ exercise_id: 1, sets: [{ weight: 100, repetitions: 5 }] }],
       },
     },
   }), {
@@ -79,4 +89,30 @@ test("returns a structured idempotent save result", async (context) => {
     save_status: "created",
     idempotency_key: "gym-ralph-2026-11-30",
   });
+});
+
+test("proxies filtered workout history", async (context) => {
+  const originalFetch = globalThis.fetch;
+  context.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url) => {
+    assert.equal(url, "https://nextrep.example/api/integrations/chatgpt/workouts?from=2026-11-24&to=2026-11-30&limit=10");
+    return Response.json({ data: [{ workout_id: 41 }], count: 1 });
+  };
+
+  const response = await worker.fetch(mcpRequest({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: {
+      name: "get_workout_history",
+      arguments: { from: "2026-11-24", to: "2026-11-30", limit: 10 },
+    },
+  }), {
+    NEXTREP_API_BASE_URL: "https://nextrep.example/",
+    NEXTREP_API_TOKEN: "secret-token",
+  }, {});
+  const payload = await response.json();
+
+  assert.equal(payload.result.structuredContent.count, 1);
+  assert.equal(payload.result.structuredContent.workouts[0].workout_id, 41);
 });

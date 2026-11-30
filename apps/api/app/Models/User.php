@@ -65,4 +65,14 @@ class User extends Authenticatable
     {
         return $this->hasMany(WorkoutTemplate::class);
     }
+
+    public function bodyMeasurements()
+    {
+        return $this->hasMany(BodyMeasurement::class);
+    }
+
+    public function dailyActivities()
+    {
+        return $this->hasMany(DailyActivity::class);
+    }
 }

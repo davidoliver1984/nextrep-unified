@@ -1,3 +1,62 @@
+const setSchema = {
+  type: "object",
+  properties: {
+    set_id: { type: "integer", minimum: 1 },
+    set_number: { type: "integer", minimum: 1 },
+    weight: { type: ["number", "null"], minimum: 0 },
+    weight_unit: { type: "string", enum: ["kg", "lb", "bodyweight"] },
+    weight_convention: { type: ["string", "null"], enum: ["per_hand", "total_load", "machine_setting", "added_bodyweight", "assistance", null] },
+    repetitions: { type: ["integer", "null"], minimum: 0 },
+    duration_seconds: { type: ["integer", "null"], minimum: 1 },
+    distance: { type: ["number", "null"], minimum: 0 },
+    distance_unit: { type: ["string", "null"], enum: ["m", "km", "mi", null] },
+    side: { type: ["string", "null"], enum: ["left", "right", "bilateral", null] },
+    set_type: { type: "string", enum: ["warm_up", "working", "top_set", "back_off", "drop_set"] },
+    rpe: { type: ["number", "null"], minimum: 0, maximum: 10 },
+    rir: { type: ["number", "null"], minimum: 0, maximum: 10 },
+    rest_seconds: { type: ["integer", "null"], minimum: 0 },
+    tempo: { type: ["string", "null"] },
+    failed_repetitions: { type: "integer", minimum: 0 },
+    partial_repetitions: { type: "integer", minimum: 0 },
+    termination_reason: { type: ["string", "null"] },
+    range_of_motion_notes: { type: ["string", "null"] },
+    notes: { type: ["string", "null"] },
+  },
+  additionalProperties: false,
+};
+
+const entrySchema = {
+  type: "object",
+  properties: {
+    entry_id: { type: "integer", minimum: 1 },
+    exercise_id: { type: "integer", minimum: 1, description: "Canonical NextRep exercise ID." },
+    position: { type: "integer", minimum: 1 },
+    notes: { type: ["string", "null"] },
+    sets: { type: "array", minItems: 1, items: setSchema },
+  },
+  required: ["exercise_id", "sets"],
+  additionalProperties: false,
+};
+
+const workoutProperties = {
+  idempotency_key: { type: "string", minLength: 8, maxLength: 100 },
+  title: { type: "string", minLength: 3, maxLength: 255 },
+  date: { type: "string", format: "date" },
+  started_at: { type: ["string", "null"], description: "Local time as HH:MM." },
+  finished_at: { type: ["string", "null"], description: "Local time as HH:MM." },
+  duration_seconds: { type: ["integer", "null"], minimum: 0 },
+  timezone: { type: ["string", "null"] },
+  training_phase: { type: ["string", "null"] },
+  workout_template_id: { type: ["integer", "null"], minimum: 1 },
+  status: { type: "string", enum: ["planned", "in_progress", "completed", "void"] },
+  notes: { type: ["string", "null"] },
+  recovery_observations: { type: ["string", "null"] },
+  energy_level: { type: ["integer", "null"], minimum: 1, maximum: 10 },
+  difficulty: { type: ["integer", "null"], minimum: 1, maximum: 10 },
+  source: { type: "string" },
+  entries: { type: "array", minItems: 1, items: entrySchema },
+};
+
 const tools = [
   {
     name: "get_current_training_programme",
@@ -10,42 +69,124 @@ const tools = [
     },
   },
   {
+    name: "resolve_exercises",
+    description: "Resolve one or more conversational exercise names to existing canonical NextRep exercises. If several match, return candidates rather than guessing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        names: { type: "array", minItems: 1, maxItems: 50, items: { type: "string" } },
+        limit: { type: "integer", minimum: 1, maximum: 10 },
+      },
+      required: ["names"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_workout_history",
+    description: "Retrieve completed NextRep workouts with exact exercise and set data, optionally filtered by date range, exercise, programme, or training phase.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        from: { type: "string", format: "date" },
+        to: { type: "string", format: "date" },
+        exercise_id: { type: "integer", minimum: 1 },
+        programme_id: { type: "integer", minimum: 1 },
+        training_phase: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_workout",
+    description: "Retrieve one NextRep workout by its stable workout ID, including notes and stable entry/set IDs.",
+    inputSchema: {
+      type: "object",
+      properties: { workout_id: { type: "integer", minimum: 1 } },
+      required: ["workout_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_exercise_history",
+    description: "Return recent underlying performances and working weights for a canonical exercise.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        exercise_id: { type: "integer", minimum: 1 },
+        from: { type: "string", format: "date" },
+        to: { type: "string", format: "date" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      required: ["exercise_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "submit_workout_session",
     description:
       "Save one completed workout in NextRep. Reuse the same idempotency key when retrying the same session.",
     inputSchema: {
       type: "object",
-      properties: {
-        idempotency_key: {
-          type: "string",
-          minLength: 8,
-          maxLength: 100,
-          description: "Stable unique key for this workout session.",
-        },
-        title: { type: "string", minLength: 5, maxLength: 255 },
-        date: { type: "string", format: "date" },
-        entries: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "object",
-            properties: {
-              exercise_id: {
-                type: "integer",
-                minimum: 1,
-                description: "Canonical NextRep exercise identifier.",
-              },
-              sets: { type: "integer", minimum: 1, maximum: 100 },
-              reps: { type: "integer", minimum: 1, maximum: 1000 },
-              weight: { type: "number", minimum: 0, maximum: 2000 },
-              notes: { type: ["string", "null"], maxLength: 2000 },
-            },
-            required: ["exercise_id", "sets", "reps", "weight"],
-            additionalProperties: false,
-          },
-        },
-      },
+      properties: workoutProperties,
       required: ["idempotency_key", "title", "date", "entries"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_workout_session",
+    description: "Amend an existing workout using stable workout, entry, and set IDs. Can add, correct, or remove sets without creating a second session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workout_id: { type: "integer", minimum: 1 },
+        ...workoutProperties,
+        replace_entries: { type: "boolean" },
+        delete_entry_ids: { type: "array", items: { type: "integer", minimum: 1 } },
+        delete_set_ids: { type: "array", items: { type: "integer", minimum: 1 } },
+      },
+      required: ["workout_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "record_body_measurement",
+    description: "Idempotently record a bodyweight or waist measurement in NextRep.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        idempotency_key: { type: "string", minLength: 8, maxLength: 100 },
+        measured_at: { type: "string", format: "date-time" },
+        type: { type: "string", enum: ["bodyweight", "waist"] },
+        value: { type: "number", minimum: 0 },
+        unit: { type: "string", enum: ["kg", "lb", "stone", "cm", "in"] },
+        source: { type: "string" },
+        conditions: { type: ["string", "null"] },
+        notes: { type: ["string", "null"] },
+      },
+      required: ["idempotency_key", "measured_at", "type", "value", "unit"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "record_daily_activity",
+    description: "Create or update daily steps and related activity values for a date and source.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        steps: { type: ["integer", "null"], minimum: 0 },
+        step_goal: { type: ["integer", "null"], minimum: 0 },
+        distance: { type: ["number", "null"], minimum: 0 },
+        distance_unit: { type: ["string", "null"], enum: ["m", "km", "mi", null] },
+        active_minutes: { type: ["integer", "null"], minimum: 0 },
+        walking_duration_seconds: { type: ["integer", "null"], minimum: 0 },
+        estimated_calories: { type: ["number", "null"], minimum: 0 },
+        source: { type: "string" },
+        notes: { type: ["string", "null"] },
+      },
+      required: ["date"],
       additionalProperties: false,
     },
   },
@@ -82,7 +223,9 @@ const page = `<!doctype html>
       <section>
         <h2>Plugin tools</h2>
         <div class="tool"><code>get_current_training_programme</code><span class="badge">Read</span></div>
-        <div class="tool"><code>submit_workout_session</code><span class="badge">Write</span></div>
+        <div class="tool"><code>resolve_exercises · get_workout_history · get_workout · get_exercise_history</code><span class="badge">Read</span></div>
+        <div class="tool"><code>submit_workout_session · update_workout_session</code><span class="badge">Write</span></div>
+        <div class="tool"><code>record_body_measurement · record_daily_activity</code><span class="badge">Write</span></div>
       </section>
       <footer>Access is limited by the Site and NextRep credentials configured for this deployment.</footer>
     </main>
@@ -162,10 +305,46 @@ function validSubmission(args) {
     && args.entries.length > 0;
 }
 
+function queryString(args, allowed) {
+  const params = new URLSearchParams();
+  for (const key of allowed) {
+    if (args[key] !== undefined && args[key] !== null && args[key] !== "") {
+      params.set(key, String(args[key]));
+    }
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 async function callTool(name, args, env) {
   if (name === "get_current_training_programme") {
     const payload = await nextRepRequest(env, "/api/integrations/chatgpt/programme");
     return toolResult({ status: "ok", programmes: payload.data || [] });
+  }
+
+  if (name === "resolve_exercises") {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/exercises/resolve", {
+      method: "POST",
+      body: JSON.stringify(args),
+    });
+    return toolResult({ resolutions: payload.data || [] });
+  }
+
+  if (name === "get_workout_history") {
+    const query = queryString(args, ["date", "from", "to", "exercise_id", "programme_id", "training_phase", "limit"]);
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/workouts${query}`);
+    return toolResult({ workouts: payload.data || [], count: payload.count || 0 });
+  }
+
+  if (name === "get_workout") {
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/workouts/${args.workout_id}`);
+    return toolResult(payload.data);
+  }
+
+  if (name === "get_exercise_history") {
+    const query = queryString(args, ["from", "to", "limit"]);
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/exercises/${args.exercise_id}/history${query}`);
+    return toolResult(payload);
   }
 
   if (name === "submit_workout_session") {
@@ -176,16 +355,41 @@ async function callTool(name, args, env) {
       }, true);
     }
 
-    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/workouts", {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/workouts/v2", {
       method: "POST",
       body: JSON.stringify(args),
     });
 
     return toolResult({
-      workout_id: payload.data.id,
+      workout_id: payload.workout_id,
       save_status: payload.save_status,
       idempotency_key: args.idempotency_key,
     });
+  }
+
+  if (name === "update_workout_session") {
+    const { workout_id: workoutId, ...body } = args;
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/workouts/${workoutId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    return toolResult(payload);
+  }
+
+  if (name === "record_body_measurement") {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/measurements", {
+      method: "POST",
+      body: JSON.stringify(args),
+    });
+    return toolResult(payload);
+  }
+
+  if (name === "record_daily_activity") {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/daily-activity", {
+      method: "PUT",
+      body: JSON.stringify(args),
+    });
+    return toolResult(payload);
   }
 
   return toolResult({ error: "unknown_tool", message: `Unknown tool: ${name}` }, true);

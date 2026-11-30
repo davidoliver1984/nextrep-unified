@@ -1,0 +1,135 @@
+<?php
+
+namespace Tests\Feature\Api;
+
+use App\Models\Exercise;
+use App\Models\ExerciseAlias;
+use App\Models\User;
+use App\Models\Workout;
+use App\Models\WorkoutEntry;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class GymRalphIntegrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_it_preserves_distinct_and_timed_sets_and_is_idempotent(): void
+    {
+        $user = User::factory()->create();
+        $press = Exercise::factory()->create(['exercise_name' => 'Incline Dumbbell Press']);
+        $carry = Exercise::factory()->create(['exercise_name' => 'Farmer Carry']);
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $payload = [
+            'idempotency_key' => 'gym-ralph-heavy-push-example',
+            'title' => 'Heavy Push',
+            'date' => '2026-11-30',
+            'timezone' => 'Europe/London',
+            'notes' => 'First session following the cut.',
+            'source' => 'gym_ralph',
+            'entries' => [
+                [
+                    'exercise_id' => $press->id,
+                    'notes' => 'Painless tweak on set two.',
+                    'sets' => [
+                        ['weight' => 26, 'weight_convention' => 'per_hand', 'repetitions' => 11],
+                        ['weight' => 26, 'weight_convention' => 'per_hand', 'repetitions' => 6, 'termination_reason' => 'stopped_voluntarily'],
+                    ],
+                ],
+                [
+                    'exercise_id' => $carry->id,
+                    'sets' => [[
+                        'weight' => 24,
+                        'weight_convention' => 'per_hand',
+                        'duration_seconds' => 85,
+                    ]],
+                ],
+            ],
+        ];
+
+        $response = $this->postJson('/api/integrations/chatgpt/workouts/v2', $payload)
+            ->assertCreated()
+            ->assertJsonPath('save_status', 'created')
+            ->assertJsonPath('data.entries.0.sets.0.repetitions', 11)
+            ->assertJsonPath('data.entries.0.sets.1.repetitions', 6)
+            ->assertJsonPath('data.entries.1.sets.0.duration_seconds', 85)
+            ->assertJsonPath('data.entries.1.sets.0.repetitions', null);
+
+        $workoutId = $response->json('workout_id');
+        $this->postJson('/api/integrations/chatgpt/workouts/v2', $payload)
+            ->assertOk()
+            ->assertJsonPath('workout_id', $workoutId)
+            ->assertJsonPath('save_status', 'already_saved');
+
+        $this->assertDatabaseCount('workouts', 1);
+        $this->assertDatabaseCount('workout_sets', 3);
+    }
+
+    public function test_history_resolution_and_amendment_are_scoped_to_the_athlete(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create();
+        $exercise = Exercise::factory()->create(['exercise_name' => 'Incline Dumbbell Press']);
+        $alias = new ExerciseAlias(['alias' => 'Incline DB', 'normalized_alias' => 'incline db']);
+        $exercise->aliases()->save($alias);
+        $workout = Workout::factory()->for($user)->create(['date' => '2026-11-30']);
+        $entry = WorkoutEntry::factory()->for($workout)->for($exercise)->create();
+        $entry->setRecords()->create(['set_number' => 1, 'weight' => 26, 'repetitions' => 11]);
+        Workout::factory()->for($other)->create(['date' => '2026-11-30']);
+
+        Sanctum::actingAs($user, ['mcp:read', 'mcp:write']);
+        $this->postJson('/api/integrations/chatgpt/exercises/resolve', ['names' => ['Incline DB']])
+            ->assertOk()
+            ->assertJsonPath('data.0.candidates.0.exercise_id', $exercise->id);
+
+        $this->getJson('/api/integrations/chatgpt/workouts?date=2026-11-30')
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('data.0.workout_id', $workout->id);
+
+        $setId = $entry->setRecords()->sole()->id;
+        $this->patchJson("/api/integrations/chatgpt/workouts/{$workout->id}", [
+            'entries' => [[
+                'entry_id' => $entry->id,
+                'exercise_id' => $exercise->id,
+                'sets' => [[
+                    'set_id' => $setId,
+                    'weight' => 28,
+                    'repetitions' => 8,
+                ]],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('save_status', 'updated')
+            ->assertJsonPath('data.entries.0.sets.0.weight', 28);
+
+        $this->assertDatabaseHas('workout_sets', ['id' => $setId, 'weight' => 28, 'repetitions' => 8]);
+    }
+
+    public function test_body_measurements_and_daily_activity_are_idempotent_or_updated(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $measurement = [
+            'idempotency_key' => 'waist-2026-11-30-morning',
+            'measured_at' => '2026-11-30T08:00:00+00:00',
+            'type' => 'waist',
+            'value' => 30.25,
+            'unit' => 'in',
+        ];
+        $this->postJson('/api/integrations/chatgpt/measurements', $measurement)
+            ->assertCreated()->assertJsonPath('save_status', 'created');
+        $this->postJson('/api/integrations/chatgpt/measurements', $measurement)
+            ->assertOk()->assertJsonPath('save_status', 'already_saved');
+
+        $this->putJson('/api/integrations/chatgpt/daily-activity', ['date' => '2026-11-30', 'steps' => 5000])
+            ->assertCreated()->assertJsonPath('save_status', 'created');
+        $this->putJson('/api/integrations/chatgpt/daily-activity', ['date' => '2026-11-30', 'steps' => 8000])
+            ->assertOk()->assertJsonPath('save_status', 'updated');
+
+        $this->assertDatabaseCount('body_measurements', 1);
+        $this->assertDatabaseHas('daily_activities', ['steps' => 8000]);
+    }
+}

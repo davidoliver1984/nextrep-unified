@@ -3,6 +3,7 @@
 use App\Http\Controllers\API\AuthController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\ExerciseController;
+use App\Http\Controllers\API\GymRalphController;
 use App\Http\Controllers\API\JournalController;
 use App\Http\Controllers\API\JournalImageController;
 use App\Http\Controllers\API\WorkoutController;
@@ -70,4 +71,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('integrations/chatgpt/workouts', [WorkoutController::class, 'store'])
         ->middleware('abilities:mcp:write')
         ->name('integrations.chatgpt.workouts.store');
+
+    Route::prefix('integrations/chatgpt')->group(function () {
+        Route::get('workouts', [GymRalphController::class, 'workoutHistory'])->middleware('abilities:mcp:read');
+        Route::get('workouts/{workout}', [GymRalphController::class, 'workout'])->middleware('abilities:mcp:read');
+        Route::post('workouts/v2', [GymRalphController::class, 'submitWorkout'])->middleware('abilities:mcp:write');
+        Route::patch('workouts/{workout}', [GymRalphController::class, 'updateWorkout'])->middleware('abilities:mcp:write');
+        Route::post('exercises/resolve', [GymRalphController::class, 'resolveExercises'])->middleware('abilities:mcp:read');
+        Route::get('exercises/{exercise}/history', [GymRalphController::class, 'exerciseHistory'])->middleware('abilities:mcp:read');
+        Route::post('measurements', [GymRalphController::class, 'recordMeasurement'])->middleware('abilities:mcp:write');
+        Route::put('daily-activity', [GymRalphController::class, 'recordActivity'])->middleware('abilities:mcp:write');
+    });
 });

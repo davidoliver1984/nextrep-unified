@@ -22,4 +22,14 @@ class Exercise extends Model
         'equipment_type' => 'string',
 
     ];
+
+    public function aliases()
+    {
+        return $this->hasMany(ExerciseAlias::class);
+    }
+
+    public function workoutEntries()
+    {
+        return $this->hasMany(WorkoutEntry::class);
+    }
 }
