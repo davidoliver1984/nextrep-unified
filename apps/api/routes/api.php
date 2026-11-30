@@ -63,4 +63,11 @@ Route::middleware('auth:sanctum')->group(function () {
         ->name('templates.destroy');
     Route::post('workouts/{workout}/save-as-template', [WorkoutTemplateController::class, 'saveFromWorkout'])
         ->name('workouts.save-as-template');
+
+    Route::get('integrations/chatgpt/programme', [WorkoutTemplateController::class, 'index'])
+        ->middleware('abilities:mcp:read')
+        ->name('integrations.chatgpt.programme');
+    Route::post('integrations/chatgpt/workouts', [WorkoutController::class, 'store'])
+        ->middleware('abilities:mcp:write')
+        ->name('integrations.chatgpt.workouts.store');
 });

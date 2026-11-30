@@ -12,6 +12,7 @@ use App\Http\Requests\UpdateWorkoutRequest;
 use App\Http\Resources\WorkoutResource;
 use App\Models\Workout;
 use App\Queries\Workouts\ListWorkoutsForUser;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 
 class WorkoutController extends Controller
@@ -36,11 +37,31 @@ class WorkoutController extends Controller
 
     public function store(StoreWorkoutRequest $request, CreateWorkout $action)
     {
-        $workout = $action->handle($request->user(), $request->validated());
+        $data = $request->validated();
+
+        try {
+            $workout = $action->handle($request->user(), $data);
+        } catch (QueryException $exception) {
+            $workout = isset($data['idempotency_key'])
+                ? $request->user()->workouts()
+                    ->where('idempotency_key', $data['idempotency_key'])
+                    ->first()
+                : null;
+
+            if ($workout === null) {
+                throw $exception;
+            }
+        }
+
+        $saveStatus = $workout->wasRecentlyCreated ? 'created' : 'already_saved';
 
         return (new WorkoutResource($workout))
             ->response()
-            ->setStatusCode(201);
+            ->setStatusCode($workout->wasRecentlyCreated ? 201 : 200)
+            ->setData([
+                'data' => (new WorkoutResource($workout))->resolve($request),
+                'save_status' => $saveStatus,
+            ]);
     }
 
     public function show(Workout $workout)

@@ -15,11 +15,22 @@ class CreateWorkout
         $journal = $this->ownedJournal($user, $data['journal_id'] ?? null);
 
         return DB::transaction(function () use ($user, $journal, $data) {
-            $workout = $user->workouts()->create([
+            $attributes = [
                 'journal_id' => $journal?->id,
                 'title' => $data['title'],
                 'date' => $data['date'] ?? now()->toDateString(),
-            ]);
+            ];
+
+            $workout = isset($data['idempotency_key'])
+                ? $user->workouts()->firstOrCreate(
+                    ['idempotency_key' => $data['idempotency_key']],
+                    $attributes,
+                )
+                : $user->workouts()->create($attributes);
+
+            if (! $workout->wasRecentlyCreated) {
+                return $workout->load(['journal:id,date', 'entries.exercise']);
+            }
 
             foreach ($data['entries'] as $entry) {
                 $workout->entries()->create([
