@@ -3,6 +3,7 @@
 namespace Tests\Feature\Mcp;
 
 use App\Mcp\Servers\NextRepServer;
+use App\Mcp\Tools\AppendFieldNote;
 use App\Mcp\Tools\GetCurrentTrainingProgramme;
 use App\Mcp\Tools\SubmitWorkoutSession;
 use App\Models\Exercise;
@@ -11,6 +12,7 @@ use App\Models\WorkoutTemplate;
 use App\Models\WorkoutTemplateEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -40,7 +42,7 @@ class NextRepServerTest extends TestCase
             ->assertExactJson(['message' => 'Unauthenticated.']);
     }
 
-    public function test_the_http_server_advertises_the_two_poc_tools(): void
+    public function test_the_http_server_advertises_the_available_tools(): void
     {
         Sanctum::actingAs(User::factory()->create(), ['mcp:read', 'mcp:write']);
 
@@ -54,7 +56,10 @@ class NextRepServerTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('result.tools.0.name', 'get_current_training_programme')
             ->assertJsonPath('result.tools.1.name', 'submit_workout_session')
+            ->assertJsonPath('result.tools.2.name', 'get_field_notes')
+            ->assertJsonPath('result.tools.3.name', 'append_field_note')
             ->assertJsonPath('result.tools.1.annotations.idempotentHint', true)
+            ->assertJsonPath('result.tools.3.annotations.openWorldHint', false)
             ->assertJsonStructure([
                 'result' => [
                     'tools' => [
@@ -153,6 +158,102 @@ class NextRepServerTest extends TestCase
             ->assertSee('does not have the mcp:write scope');
     }
 
+    public function test_field_note_append_is_idempotent_and_preserves_the_journal(): void
+    {
+        config(['services.gym_ralph_field_notes.token' => 'github-token']);
+        $user = User::factory()->create();
+        $this->withScopes($user, ['mcp:write']);
+        $original = "# Gym Ralph V2 Field Notes\n\nExisting content.\n";
+
+        Http::fake([
+            'https://api.github.com/repos/davidoliver1984/nextrep-unified/contents/docs/GYM_RALPH_V2_FIELD_NOTES.md*' => Http::sequence()
+                ->push(['sha' => 'file-before', 'content' => base64_encode($original)])
+                ->push(['commit' => ['sha' => 'commit-after']], 200),
+        ]);
+
+        $arguments = $this->fieldNoteArguments();
+        $firstResponse = NextRepServer::actingAs($user)
+            ->tool(AppendFieldNote::class, $arguments);
+        $noteId = (string) $user->fieldNotes()->sole()->public_id;
+        $firstResponse
+            ->assertStructuredContent([
+                'note_id' => $noteId,
+                'save_status' => 'created',
+                'sync_status' => 'synced',
+                'github_commit_sha' => 'commit-after',
+            ]);
+
+        NextRepServer::actingAs($user)
+            ->tool(AppendFieldNote::class, $arguments)
+            ->assertStructuredContent([
+                'note_id' => $noteId,
+                'save_status' => 'already_saved',
+                'sync_status' => 'synced',
+                'github_commit_sha' => 'commit-after',
+            ]);
+
+        $this->assertDatabaseCount('field_notes', 1);
+        Http::assertSentCount(2);
+        Http::assertSent(function ($request) use ($original) {
+            if ($request->method() !== 'PUT') {
+                return false;
+            }
+
+            $markdown = base64_decode($request['content'], true);
+
+            return str_starts_with($markdown, rtrim($original))
+                && str_contains($markdown, '<!-- nextrep-gym-ralph-field-note:')
+                && str_contains($markdown, '### 2026-11-30 — Repository writes trigger handoffs')
+                && $request['sha'] === 'file-before';
+        });
+    }
+
+    public function test_field_note_sync_retries_a_concurrent_github_update(): void
+    {
+        config(['services.gym_ralph_field_notes.token' => 'github-token']);
+        $user = User::factory()->create();
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        Http::fake([
+            'https://api.github.com/repos/davidoliver1984/nextrep-unified/contents/docs/GYM_RALPH_V2_FIELD_NOTES.md*' => Http::sequence()
+                ->push(['sha' => 'stale-sha', 'content' => base64_encode("# Journal\n")])
+                ->push(['message' => 'conflict'], 409)
+                ->push(['sha' => 'fresh-sha', 'content' => base64_encode("# Journal\n\nConcurrent entry.\n")])
+                ->push(['commit' => ['sha' => 'retry-commit']], 200),
+        ]);
+
+        $this->postJson('/api/integrations/chatgpt/field-notes', $this->fieldNoteArguments())
+            ->assertCreated()
+            ->assertJsonPath('sync_status', 'synced')
+            ->assertJsonPath('github_commit_sha', 'retry-commit');
+
+        Http::assertSentCount(4);
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && $request['sha'] === 'fresh-sha'
+            && str_contains(base64_decode($request['content'], true), 'Concurrent entry.'));
+    }
+
+    public function test_field_notes_are_scoped_to_the_authenticated_user(): void
+    {
+        config(['services.gym_ralph_field_notes.token' => null]);
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+
+        Sanctum::actingAs($owner, ['mcp:write']);
+        $this->postJson('/api/integrations/chatgpt/field-notes', $this->fieldNoteArguments())
+            ->assertCreated()
+            ->assertJsonPath('sync_status', 'pending')
+            ->assertJsonPath('github_commit_sha', null)
+            ->assertJsonPath('note_id', fn ($value) => is_string($value) && $value !== '');
+
+        Sanctum::actingAs($other, ['mcp:read']);
+        $this->getJson('/api/integrations/chatgpt/field-notes')
+            ->assertOk()
+            ->assertJsonPath('count', 0)
+            ->assertJsonPath('canonical_journal.repository', 'davidoliver1984/nextrep-unified')
+            ->assertJsonPath('canonical_journal.path', 'docs/GYM_RALPH_V2_FIELD_NOTES.md');
+    }
+
     public function test_chatgpt_api_routes_enforce_scopes_and_report_idempotency(): void
     {
         $user = User::factory()->create();
@@ -204,5 +305,22 @@ class NextRepServerTest extends TestCase
         $token = new PersonalAccessToken;
         $token->abilities = $scopes;
         $user->withAccessToken($token);
+    }
+
+    private function fieldNoteArguments(): array
+    {
+        return [
+            'date' => '2026-11-30',
+            'title' => 'Repository writes trigger handoffs',
+            'category' => 'integration-workflow',
+            'observed_behaviour' => 'Direct repository writes trigger a Codex handoff.',
+            'expected_behaviour' => 'Gym Ralph can append through its scoped connector.',
+            'impact' => 'Product observations cannot be captured inside the coaching conversation.',
+            'evidence_and_record_ids' => 'Repository davidoliver1984/nextrep-unified; canonical journal path.',
+            'proposed_v2_improvement' => 'Expose dedicated read and append tools backed by NextRep.',
+            'acceptance_criteria' => 'The append returns a note ID or commit SHA and a retry creates no duplicate.',
+            'status' => 'implemented',
+            'idempotency_key' => 'gym-ralph-field-notes-tools-2026-11-30-v1',
+        ];
     }
 }

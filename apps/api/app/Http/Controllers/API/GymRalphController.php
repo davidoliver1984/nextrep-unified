@@ -4,12 +4,73 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Exercise;
+use App\Services\FieldNotes\FieldNoteService;
 use App\Services\GymRalphIntegration;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class GymRalphController extends Controller
 {
+    public function fieldNotes(Request $request, FieldNoteService $service)
+    {
+        $data = $request->validate([
+            'date' => ['nullable', 'date'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'category' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(['open', 'accepted', 'implemented', 'rejected'])],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        $notes = $service->query($request->user())
+            ->when($data['date'] ?? null, fn ($query, $date) => $query->whereDate('date', $date))
+            ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('date', '>=', $date))
+            ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('date', '<=', $date))
+            ->when($data['category'] ?? null, fn ($query, $category) => $query->where('category', $category))
+            ->when($data['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->latest('date')
+            ->latest('id')
+            ->limit($data['limit'] ?? 50)
+            ->get();
+
+        return response()->json([
+            'data' => $notes->map(fn ($note) => $service->serialize($note)),
+            'count' => $notes->count(),
+            'journal' => $service->canonicalJournal(),
+            'canonical_journal' => [
+                'repository' => config('services.gym_ralph_field_notes.repository'),
+                'path' => config('services.gym_ralph_field_notes.path'),
+                'branch' => config('services.gym_ralph_field_notes.branch'),
+            ],
+        ]);
+    }
+
+    public function appendFieldNote(Request $request, FieldNoteService $service)
+    {
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'title' => ['required', 'string', 'min:3', 'max:255'],
+            'category' => ['required', 'string', 'min:2', 'max:100'],
+            'observed_behaviour' => ['required', 'string', 'max:20000'],
+            'expected_behaviour' => ['required', 'string', 'max:20000'],
+            'impact' => ['required', 'string', 'max:20000'],
+            'evidence_and_record_ids' => ['required', 'string', 'max:20000'],
+            'proposed_v2_improvement' => ['required', 'string', 'max:20000'],
+            'acceptance_criteria' => ['required', 'string', 'max:20000'],
+            'status' => ['required', Rule::in(['open', 'accepted', 'implemented', 'rejected'])],
+            'idempotency_key' => ['required', 'string', 'min:8', 'max:100'],
+        ]);
+        $result = $service->append($request->user(), $data);
+        $note = $result['note'];
+
+        return response()->json([
+            'note_id' => $note->public_id,
+            'save_status' => $result['save_status'],
+            'sync_status' => $note->sync_status,
+            'github_commit_sha' => $note->github_commit_sha,
+            'data' => $service->serialize($note),
+        ], $result['save_status'] === 'created' ? 201 : 200);
+    }
+
     public function workoutHistory(Request $request, GymRalphIntegration $integration)
     {
         $data = $request->validate([

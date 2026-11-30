@@ -80,4 +80,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(UserExerciseAlias::class);
     }
+
+    public function fieldNotes()
+    {
+        return $this->hasMany(FieldNote::class);
+    }
 }

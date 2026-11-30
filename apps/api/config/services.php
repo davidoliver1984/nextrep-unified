@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'gym_ralph_field_notes' => [
+        'token' => env('GITHUB_FIELD_NOTES_TOKEN'),
+        'repository' => 'davidoliver1984/nextrep-unified',
+        'path' => 'docs/GYM_RALPH_V2_FIELD_NOTES.md',
+        'branch' => 'main',
+    ],
+
 ];

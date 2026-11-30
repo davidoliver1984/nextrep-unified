@@ -38,6 +38,8 @@ test("lists the read and write tools", async () => {
       "get_body_measurement_history",
       "record_daily_activity",
       "get_daily_activity",
+      "get_field_notes",
+      "append_field_note",
     ],
   );
   const submit = payload.result.tools.find((tool) => tool.name === "submit_workout_session");
@@ -52,6 +54,52 @@ test("lists the read and write tools", async () => {
   assert.ok(submit.inputSchema.required.includes("confirmed"));
   assert.equal(update.annotations.destructiveHint, true);
   assert.ok(update.inputSchema.required.includes("confirmed"));
+});
+
+test("proxies idempotent field-note appends", async (context) => {
+  const originalFetch = globalThis.fetch;
+  context.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://nextrep.example/api/integrations/chatgpt/field-notes");
+    assert.equal(options.method, "POST");
+    return Response.json({
+      note_id: "note-123",
+      save_status: "created",
+      sync_status: "synced",
+      github_commit_sha: "abc123",
+    }, { status: 201 });
+  };
+
+  const arguments_ = {
+    date: "2026-11-30",
+    title: "Timed carry display",
+    category: "workout-ui",
+    observed_behaviour: "An 85-second carry displayed as 1×0.",
+    expected_behaviour: "The carry displays as 1×85s.",
+    impact: "The saved performance is misleading in the UI.",
+    evidence_and_record_ids: "Workout 681; exercise 3005.",
+    proposed_v2_improvement: "Render duration as a first-class set dimension.",
+    acceptance_criteria: "An 85-second carry displays as 1×85s after save and reload.",
+    status: "open",
+    idempotency_key: "field-note-timed-carry-681",
+  };
+  const response = await worker.fetch(mcpRequest({
+    jsonrpc: "2.0",
+    id: 30,
+    method: "tools/call",
+    params: { name: "append_field_note", arguments: arguments_ },
+  }), {
+    NEXTREP_API_BASE_URL: "https://nextrep.example/",
+    NEXTREP_API_TOKEN: "secret-token",
+  }, {});
+  const payload = await response.json();
+
+  assert.deepEqual(payload.result.structuredContent, {
+    note_id: "note-123",
+    save_status: "created",
+    sync_status: "synced",
+    github_commit_sha: "abc123",
+  });
 });
 
 test("rejects MCP calls without a Sites identity", async () => {

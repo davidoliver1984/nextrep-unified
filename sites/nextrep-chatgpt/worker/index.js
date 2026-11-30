@@ -250,6 +250,49 @@ const tools = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: "get_field_notes",
+    description: "Retrieve structured Gym Ralph product observations and their canonical journal synchronisation status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        from: { type: "string", format: "date" },
+        to: { type: "string", format: "date" },
+        category: { type: "string", maxLength: 100 },
+        status: { type: "string", enum: ["open", "accepted", "implemented", "rejected"] },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "append_field_note",
+    description: "Idempotently append a dated product observation to the single designated Gym Ralph V2 field-notes journal. This tool cannot select another repository or path.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        title: { type: "string", minLength: 3, maxLength: 255 },
+        category: { type: "string", minLength: 2, maxLength: 100 },
+        observed_behaviour: { type: "string", maxLength: 20000 },
+        expected_behaviour: { type: "string", maxLength: 20000 },
+        impact: { type: "string", maxLength: 20000 },
+        evidence_and_record_ids: { type: "string", maxLength: 20000 },
+        proposed_v2_improvement: { type: "string", maxLength: 20000 },
+        acceptance_criteria: { type: "string", maxLength: 20000 },
+        status: { type: "string", enum: ["open", "accepted", "implemented", "rejected"] },
+        idempotency_key: { type: "string", minLength: 8, maxLength: 100 },
+      },
+      required: [
+        "date", "title", "category", "observed_behaviour", "expected_behaviour", "impact",
+        "evidence_and_record_ids", "proposed_v2_improvement", "acceptance_criteria", "status", "idempotency_key",
+      ],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 const page = `<!doctype html>
@@ -288,6 +331,8 @@ const page = `<!doctype html>
         <div class="tool"><code>submit_workout_session · update_workout_session</code><span class="badge">Write</span></div>
         <div class="tool"><code>get_body_measurement_history · get_daily_activity</code><span class="badge">Read</span></div>
         <div class="tool"><code>record_body_measurement · record_daily_activity</code><span class="badge">Write</span></div>
+        <div class="tool"><code>get_field_notes</code><span class="badge">Read</span></div>
+        <div class="tool"><code>append_field_note</code><span class="badge">Write</span></div>
       </section>
       <footer>Access is limited by the Site and NextRep credentials configured for this deployment.</footer>
     </main>
@@ -479,6 +524,30 @@ async function callTool(name, args, env) {
     const query = queryString(args, ["from", "to", "source", "limit"]);
     const payload = await nextRepRequest(env, `/api/integrations/chatgpt/daily-activity${query}`);
     return toolResult({ activities: payload.data || [], count: payload.count || 0 });
+  }
+
+  if (name === "get_field_notes") {
+    const query = queryString(args, ["date", "from", "to", "category", "status", "limit"]);
+    const payload = await nextRepRequest(env, `/api/integrations/chatgpt/field-notes${query}`);
+    return toolResult({
+      notes: payload.data || [],
+      count: payload.count || 0,
+      journal: payload.journal,
+      canonical_journal: payload.canonical_journal,
+    });
+  }
+
+  if (name === "append_field_note") {
+    const payload = await nextRepRequest(env, "/api/integrations/chatgpt/field-notes", {
+      method: "POST",
+      body: JSON.stringify(args),
+    });
+    return toolResult({
+      note_id: payload.note_id,
+      save_status: payload.save_status,
+      sync_status: payload.sync_status,
+      github_commit_sha: payload.github_commit_sha,
+    });
   }
 
   return toolResult({ error: "unknown_tool", message: `Unknown tool: ${name}` }, true);

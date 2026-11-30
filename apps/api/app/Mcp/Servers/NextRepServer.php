@@ -2,6 +2,8 @@
 
 namespace App\Mcp\Servers;
 
+use App\Mcp\Tools\AppendFieldNote;
+use App\Mcp\Tools\GetFieldNotes;
 use App\Mcp\Tools\GetCurrentTrainingProgramme;
 use App\Mcp\Tools\SubmitWorkoutSession;
 use Laravel\Mcp\Server;
@@ -17,5 +19,7 @@ class NextRepServer extends Server
     protected array $tools = [
         GetCurrentTrainingProgramme::class,
         SubmitWorkoutSession::class,
+        GetFieldNotes::class,
+        AppendFieldNote::class,
     ];
 }
