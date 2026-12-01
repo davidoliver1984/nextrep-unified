@@ -293,3 +293,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 - **Acceptance test:** For athlete alias ID 34 mapped to exercise 2568, progression cards, workout history, templates and coaching views display “Chest-supported rear-delt fly”. API responses and stored records retain canonical exercise ID 2568. Removing or changing the alias updates future presentation without fragmenting history or creating a duplicate exercise.
 - **Status:** Open
 - **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
+
+<!-- nextrep-gym-ralph-field-note:937e5ed0-c85e-4a69-822e-e4c4ef5192a7 -->
+### 2026-12-01 — Training templates need first-class duration prescriptions
+
+- **Note ID:** `937e5ed0-c85e-4a69-822e-e4c4ef5192a7`
+- **Category:** templates
+- **Observed:** The current training-template write model requires every entry to contain sets, repetitions and weight, but provides no duration field. Timed work such as stationary bike, incline treadmill walking and Farmer's Walk must therefore encode minutes or seconds in the repetitions field and explain the real unit in notes.
+- **Expected:** A template should prescribe an exercise using the measurement appropriate to that exercise, including duration in seconds or minutes, without misrepresenting time as repetitions. The athlete-facing workout should display the correct duration unit and the completed session should preserve it as structured data.
+- **Impact:** Without structured duration support, template data is semantically incorrect, athlete-facing instructions are ambiguous, progression cannot be analysed reliably, and integrations must depend on free-text notes or conventions.
+- **Evidence/IDs:** Great Reconstruction template design on 2026-12-01: Stationary bike (10 minutes), Treadmill (Incline) (15 minutes), and Farmer’s Walk (85 seconds) cannot be represented correctly by create_training_template, whose entry schema currently exposes only exercise_id, sets, repetitions, weight and notes.
+- **V2 candidate:** Add first-class duration support to template entries and their generated workout sets. Consider a prescription model supporting repetitions, duration, distance and load as independent nullable fields, with exercise-aware validation and display. Timed entries should support units and sensible UI controls for seconds/minutes.
+- **Acceptance test:** A template entry can prescribe timed cardio, loaded carries and timed holds using structured duration; duration is displayed with the correct unit in template and workout views; generated planned workouts retain the duration prescription; completed duration is stored and queryable without using the repetitions field or parsing notes; APIs and validation support duration alongside repetitions, load and distance.
+- **Status:** Open
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
