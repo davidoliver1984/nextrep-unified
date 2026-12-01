@@ -307,3 +307,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 - **Acceptance test:** A template entry can prescribe timed cardio, loaded carries and timed holds using structured duration; duration is displayed with the correct unit in template and workout views; generated planned workouts retain the duration prescription; completed duration is stored and queryable without using the repetitions field or parsing notes; APIs and validation support duration alongside repetitions, load and distance.
 - **Status:** Open
 - **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
+
+<!-- nextrep-gym-ralph-field-note:d90f32bb-8c2b-42fc-86e3-f8cd0b52c66a -->
+### 2026-12-01 — Calendar-based recurring template scheduling with effective dates
+
+- **Note ID:** `d90f32bb-8c2b-42fc-86e3-f8cd0b52c66a`
+- **Category:** planning
+- **Observed:** Training templates can be created and edited, but there is no complete scheduling layer for assigning a template to recurring weekdays or date rules. The dashboard's 'Today’s workouts' area remains empty until a journal entry or workout is created manually, rather than surfacing the athlete's scheduled template automatically.
+- **Expected:** An athlete should be able to assign templates to a calendar schedule, define recurrence and an effective-from date, optionally define an end date, and have the appropriate planned workout appear automatically in 'Today’s workouts' and future calendar views.
+- **Impact:** Templates remain disconnected reference objects rather than an operational programme. The athlete must repeatedly create workouts manually, cannot preview or revise future training cleanly, and lacks a durable record of which programme version applied on a given date. This prevents NextRep from functioning as a complete planning and execution system.
+- **Evidence/IDs:** Screenshot 2026-12-01 at 09.53.13 shows the dashboard card 'Today’s workouts — Your training planned for today' displaying 'Nothing planned yet' and requiring manual workout creation. Great Reconstruction requires six Monday–Saturday templates and would benefit from recurring calendar assignment.
+- **V2 candidate:** Build a complete template and programme scheduling system: calendar assignment, weekday/recurrence rules, effective-from and optional effective-until dates, programme phases, exceptions and rescheduling, future-workout preview, and automatic materialisation or presentation of the scheduled template in 'Today’s workouts'. Preserve historical schedule versions when a programme changes.
+- **Acceptance test:** A user can assign a template to one or more weekdays or recurrence rules; set effective-from and optional effective-until dates; preview scheduled workouts on a calendar; see the correct scheduled template automatically in 'Today’s workouts'; skip, move or substitute a single occurrence without corrupting the recurring rule; change a future schedule while preserving historical programme attribution; APIs expose schedules and resolved daily planned workouts.
+- **Status:** Open
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
