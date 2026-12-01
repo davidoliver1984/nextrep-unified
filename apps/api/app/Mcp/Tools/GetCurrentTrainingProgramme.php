@@ -35,6 +35,7 @@ class GetCurrentTrainingProgramme extends Tool
                     'description' => $schema->string()->nullable(),
                     'exercises' => $schema->array()->required()->items(
                         $schema->object([
+                            'entry_id' => $schema->integer()->required(),
                             'exercise_id' => $schema->integer()->required(),
                             'exercise_name' => $schema->string()->nullable(),
                             'sets' => $schema->integer()->required(),
@@ -61,6 +62,7 @@ class GetCurrentTrainingProgramme extends Tool
                 'title' => $template->title,
                 'description' => $template->description,
                 'exercises' => $template->entries->map(fn ($entry) => [
+                    'entry_id' => (int) $entry->id,
                     'exercise_id' => (int) $entry->exercise_id,
                     'exercise_name' => $entry->exercise?->exercise_name,
                     'sets' => (int) $entry->sets,

@@ -12,6 +12,7 @@ class ListWorkoutTemplatesForUser
     {
         return WorkoutTemplate::query()
             ->where('user_id', $user->id)
+            ->with(['entries.exercise'])
             ->withCount('entries')
             ->latest()
             ->get();
