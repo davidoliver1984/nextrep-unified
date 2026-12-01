@@ -279,3 +279,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 - **Acceptance test:** Append late dips to the original workout ID; preserve prior sets, notes and completed status; retry without duplicates.
 - **Status:** Open
 - **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
+
+<!-- nextrep-gym-ralph-field-note:a6680026-adbd-4f5e-a6d7-ed3408821057 -->
+### 2026-12-01 — Prefer athlete aliases in athlete-facing UI
+
+- **Note ID:** `a6680026-adbd-4f5e-a6d7-ed3408821057`
+- **Category:** UX
+- **Observed:** The progression interface displays the canonical catalogue name “Paul Carter Rear-Delt Fly” even though the athlete has explicitly confirmed and registered the personal alias “Chest-supported rear-delt fly”.
+- **Expected:** Athlete-facing screens should prefer the athlete’s confirmed alias while retaining the canonical exercise identity underneath for data integrity, reporting, integrations and historical continuity.
+- **Impact:** The current display exposes obscure catalogue terminology that the athlete does not use, making otherwise accurate progression data feel unfamiliar and reducing trust and readability.
+- **Evidence/IDs:** Screenshot dated 2026-12-01 shows “Paul Carter Rear-Delt Fly”, 8kg → 12kg, +50%, across four logged sessions. Canonical exercise ID 2568; athlete alias ID 34; affected backfilled workouts 687 (2026-11-06), 693 (2026-11-12), 700 (2026-11-19), and 706 (2026-11-27).
+- **V2 candidate:** Introduce athlete-aware exercise presentation. Resolve display labels in this order: confirmed athlete alias, preferred global display name, canonical catalogue name. Continue storing and linking the canonical exercise ID as the authoritative identity.
+- **Acceptance test:** For athlete alias ID 34 mapped to exercise 2568, progression cards, workout history, templates and coaching views display “Chest-supported rear-delt fly”. API responses and stored records retain canonical exercise ID 2568. Removing or changing the alias updates future presentation without fragmenting history or creating a duplicate exercise.
+- **Status:** Open
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
