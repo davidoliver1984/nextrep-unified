@@ -138,7 +138,48 @@ class GymRalphIntegrationTest extends TestCase
             'notes' => 'First session following the cut.',
         ]);
         $this->assertDatabaseHas('workouts', ['id' => $workoutId, 'journal_id' => $response->json('data.journal_id')]);
+        $this->assertDatabaseHas('workout_entries', ['workout_id' => $workoutId, 'completed' => true]);
         $this->assertDatabaseCount('workout_sets', 3);
+    }
+
+    public function test_planned_workout_entries_remain_incomplete_until_the_session_is_completed(): void
+    {
+        $user = User::factory()->create();
+        $exercise = Exercise::factory()->create();
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $response = $this->postJson('/api/integrations/chatgpt/workouts/v2', [
+            'confirmed' => true,
+            'idempotency_key' => 'gym-ralph-planned-workout-status',
+            'title' => 'Planned session',
+            'date' => '2026-12-01',
+            'status' => 'planned',
+            'entries' => [[
+                'exercise_id' => $exercise->id,
+                'sets' => [
+                    ['weight' => 50, 'repetitions' => 8],
+                    ['weight' => 50, 'repetitions' => 8],
+                ],
+            ]],
+        ])->assertCreated()
+            ->assertJsonPath('data.status', 'planned');
+
+        $workoutId = $response->json('workout_id');
+        $this->assertDatabaseHas('workout_entries', [
+            'workout_id' => $workoutId,
+            'completed' => false,
+        ]);
+
+        $this->patchJson("/api/integrations/chatgpt/workouts/{$workoutId}", [
+            'confirmed' => true,
+            'status' => 'completed',
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'completed');
+
+        $this->assertDatabaseHas('workout_entries', [
+            'workout_id' => $workoutId,
+            'completed' => true,
+        ]);
     }
 
     public function test_workout_notes_do_not_overwrite_existing_journal_notes(): void

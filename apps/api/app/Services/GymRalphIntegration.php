@@ -127,6 +127,8 @@ class GymRalphIntegration
                 $workout->entries()->delete();
             }
 
+            $entriesCompleted = ($data['status'] ?? $workout->status ?? 'completed') === 'completed';
+
             foreach ($data['entries'] ?? [] as $position => $entryData) {
                 $entry = isset($entryData['entry_id'])
                     ? $workout->entries()->findOrFail($entryData['entry_id'])
@@ -137,7 +139,7 @@ class GymRalphIntegration
                         'reps' => 0,
                         'weight' => 0,
                         'notes' => $entryData['notes'] ?? null,
-                        'completed' => true,
+                        'completed' => $entriesCompleted,
                     ]);
 
                 $entry->update(Arr::only($entryData, ['exercise_id', 'position', 'notes']));
@@ -150,11 +152,11 @@ class GymRalphIntegration
                         $entry->setRecords()->create($setAttributes);
                     }
                 }
-                $this->refreshLegacySummary($entry);
+                $this->refreshLegacySummary($entry, $entriesCompleted);
             }
 
             foreach ($workout->entries as $entry) {
-                $this->refreshLegacySummary($entry);
+                $this->refreshLegacySummary($entry, $entriesCompleted);
             }
 
             return ['workout' => $workout->fresh(), 'status' => $creating ? 'created' : 'updated'];
@@ -394,7 +396,7 @@ class GymRalphIntegration
         ];
     }
 
-    private function refreshLegacySummary(WorkoutEntry $entry): void
+    private function refreshLegacySummary(WorkoutEntry $entry, bool $completed): void
     {
         $sets = $entry->setRecords()->orderBy('set_number')->get();
         if ($sets->isEmpty()) {
@@ -409,7 +411,7 @@ class GymRalphIntegration
             'sets' => $sets->count(),
             'reps' => (int) ($working->firstWhere('repetitions', '!=', null)?->repetitions ?? 0),
             'weight' => (float) ($working->firstWhere('weight', '!=', null)?->weight ?? 0),
-            'completed' => true,
+            'completed' => $completed,
         ]);
     }
 }
