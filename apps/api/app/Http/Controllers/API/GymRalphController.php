@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Actions\Journals\UpsertJournalForDate;
 use App\Http\Controllers\Controller;
 use App\Models\Exercise;
 use App\Services\FieldNotes\FieldNoteService;
 use App\Services\GymRalphIntegration;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class GymRalphController extends Controller
 {
@@ -211,7 +214,7 @@ class GymRalphController extends Controller
         ]);
     }
 
-    public function recordMeasurement(Request $request)
+    public function recordMeasurement(Request $request, UpsertJournalForDate $upsertJournalForDate)
     {
         $data = $request->validate([
             'idempotency_key' => ['required', 'string', 'min:8', 'max:100'],
@@ -223,6 +226,46 @@ class GymRalphController extends Controller
             'conditions' => ['nullable', 'string', 'max:2000'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
+
+        if ($data['type'] === 'bodyweight') {
+            if (! in_array($data['unit'], ['lb', 'kg', 'stone'], true)) {
+                throw ValidationException::withMessages([
+                    'unit' => 'Bodyweight must use lb, kg, or stone.',
+                ]);
+            }
+
+            $weight = match ($data['unit']) {
+                'kg' => (float) $data['value'] * 2.2046226218,
+                'stone' => (float) $data['value'] * 14,
+                default => (float) $data['value'],
+            };
+            $weight = round($weight, 2);
+            $date = Carbon::parse($data['measured_at'])->toDateString();
+            $existing = $request->user()->journals()->whereDate('date', $date)->first();
+            $saveStatus = $existing === null || $existing->weight === null
+                ? 'created'
+                : (abs((float) $existing->weight - $weight) < 0.001 ? 'already_saved' : 'updated');
+            $journal = $upsertJournalForDate->handle($request->user(), [
+                'date' => $date,
+                'weight' => $weight,
+            ]);
+
+            return response()->json([
+                'measurement_id' => $journal->id,
+                'save_status' => $saveStatus,
+                'data' => [
+                    'measurement_id' => $journal->id,
+                    'measured_at' => $journal->date?->startOfDay()->toISOString(),
+                    'type' => 'bodyweight',
+                    'value' => (float) $journal->weight,
+                    'unit' => 'lb',
+                    'source' => 'nextrep_journal',
+                    'conditions' => null,
+                    'notes' => null,
+                ],
+            ], $saveStatus === 'created' ? 201 : 200);
+        }
+
         $measurement = $request->user()->bodyMeasurements()->firstOrCreate(
             ['idempotency_key' => $data['idempotency_key']], $data
         );
@@ -242,34 +285,67 @@ class GymRalphController extends Controller
             'to' => ['nullable', 'date', 'after_or_equal:from'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:365'],
         ]);
-        $measurements = $request->user()->bodyMeasurements()
-            ->when($data['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
-            ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '>=', $date))
-            ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '<=', $date))
-            ->latest('measured_at')
-            ->limit($data['limit'] ?? 100)
-            ->get();
+        $limit = $data['limit'] ?? 100;
+        $measurements = collect();
+
+        if (! isset($data['type']) || $data['type'] === 'bodyweight') {
+            $journalWeights = $request->user()->journals()
+                ->whereNotNull('weight')
+                ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('date', '>=', $date))
+                ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('date', '<=', $date))
+                ->latest('date')
+                ->limit($limit)
+                ->get()
+                ->map(fn ($journal) => [
+                    'measurement_id' => $journal->id,
+                    'measured_at' => $journal->date?->startOfDay()->toISOString(),
+                    'type' => 'bodyweight',
+                    'value' => (float) $journal->weight,
+                    'unit' => 'lb',
+                    'source' => 'nextrep_journal',
+                    'conditions' => null,
+                    'notes' => null,
+                ]);
+            $measurements = $measurements->concat($journalWeights);
+        }
+
+        if (($data['type'] ?? null) !== 'bodyweight') {
+            $storedMeasurements = $request->user()->bodyMeasurements()
+                ->when($data['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
+                ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '>=', $date))
+                ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('measured_at', '<=', $date))
+                ->latest('measured_at')
+                ->limit($limit)
+                ->get()
+                ->map(fn ($measurement) => [
+                    'measurement_id' => $measurement->id,
+                    'measured_at' => $measurement->measured_at?->toISOString(),
+                    'type' => $measurement->type,
+                    'value' => $measurement->value,
+                    'unit' => $measurement->unit,
+                    'source' => $measurement->source,
+                    'conditions' => $measurement->conditions,
+                    'notes' => $measurement->notes,
+                ]);
+            $measurements = $measurements->concat($storedMeasurements);
+        }
+
+        $measurements = $measurements
+            ->sortByDesc('measured_at')
+            ->take($limit)
+            ->values();
 
         return response()->json([
-            'data' => $measurements->map(fn ($measurement) => [
-                'measurement_id' => $measurement->id,
-                'measured_at' => $measurement->measured_at?->toISOString(),
-                'type' => $measurement->type,
-                'value' => $measurement->value,
-                'unit' => $measurement->unit,
-                'source' => $measurement->source,
-                'conditions' => $measurement->conditions,
-                'notes' => $measurement->notes,
-            ]),
+            'data' => $measurements,
             'count' => $measurements->count(),
         ]);
     }
 
-    public function recordActivity(Request $request)
+    public function recordActivity(Request $request, UpsertJournalForDate $upsertJournalForDate)
     {
         $data = $request->validate([
             'date' => ['required', 'date'],
-            'steps' => ['nullable', 'integer', 'min:0', 'max:200000'],
+            'steps' => ['required', 'integer', 'min:0', 'max:200000'],
             'step_goal' => ['nullable', 'integer', 'min:0', 'max:200000'],
             'distance' => ['nullable', 'numeric', 'min:0'],
             'distance_unit' => ['nullable', Rule::in(['km', 'mi', 'm'])],
@@ -279,22 +355,33 @@ class GymRalphController extends Controller
             'source' => ['nullable', 'string', 'max:64'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
-        $source = $data['source'] ?? 'gym_ralph';
-        $activity = $request->user()->dailyActivities()
-            ->whereDate('date', $data['date'])
-            ->where('source', $source)
-            ->first();
-        if ($activity === null) {
-            $activity = $request->user()->dailyActivities()->create([...$data, 'source' => $source]);
-        } else {
-            $activity->update([...$data, 'source' => $source]);
-        }
+        $existing = $request->user()->journals()->whereDate('date', $data['date'])->first();
+        $saveStatus = $existing === null || $existing->steps === null
+            ? 'created'
+            : ((int) $existing->steps === (int) $data['steps'] ? 'already_saved' : 'updated');
+        $journal = $upsertJournalForDate->handle($request->user(), [
+            'date' => $data['date'],
+            'steps' => $data['steps'],
+        ]);
 
         return response()->json([
-            'activity_id' => $activity->id,
-            'save_status' => $activity->wasRecentlyCreated ? 'created' : 'updated',
-            'data' => $activity,
-        ], $activity->wasRecentlyCreated ? 201 : 200);
+            'activity_id' => $journal->id,
+            'save_status' => $saveStatus,
+            'data' => [
+                'activity_id' => $journal->id,
+                'date' => $journal->date?->toDateString(),
+                'steps' => (int) $journal->steps,
+                'step_goal' => null,
+                'distance' => null,
+                'distance_unit' => null,
+                'active_minutes' => null,
+                'walking_duration_seconds' => null,
+                'estimated_calories' => null,
+                'source' => 'nextrep_journal',
+                'goal_completed' => false,
+                'notes' => null,
+            ],
+        ], $saveStatus === 'created' ? 201 : 200);
     }
 
     public function activityHistory(Request $request)
@@ -305,30 +392,32 @@ class GymRalphController extends Controller
             'source' => ['nullable', 'string', 'max:64'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:365'],
         ]);
-        $activities = $request->user()->dailyActivities()
+        $activities = $request->user()->journals()
+            ->whereNotNull('steps')
             ->when($data['from'] ?? null, fn ($query, $date) => $query->whereDate('date', '>=', $date))
             ->when($data['to'] ?? null, fn ($query, $date) => $query->whereDate('date', '<=', $date))
-            ->when($data['source'] ?? null, fn ($query, $source) => $query->where('source', $source))
             ->latest('date')
             ->limit($data['limit'] ?? 100)
             ->get();
 
+        if (isset($data['source']) && ! in_array($data['source'], ['journal', 'nextrep_journal'], true)) {
+            $activities = collect();
+        }
+
         return response()->json([
-            'data' => $activities->map(fn ($activity) => [
-                'activity_id' => $activity->id,
-                'date' => $activity->date?->toDateString(),
-                'steps' => $activity->steps,
-                'step_goal' => $activity->step_goal,
-                'distance' => $activity->distance,
-                'distance_unit' => $activity->distance_unit,
-                'active_minutes' => $activity->active_minutes,
-                'walking_duration_seconds' => $activity->walking_duration_seconds,
-                'estimated_calories' => $activity->estimated_calories,
-                'source' => $activity->source,
-                'goal_completed' => $activity->steps !== null
-                    && $activity->step_goal !== null
-                    && $activity->steps >= $activity->step_goal,
-                'notes' => $activity->notes,
+            'data' => $activities->map(fn ($journal) => [
+                'activity_id' => $journal->id,
+                'date' => $journal->date?->toDateString(),
+                'steps' => (int) $journal->steps,
+                'step_goal' => null,
+                'distance' => null,
+                'distance_unit' => null,
+                'active_minutes' => null,
+                'walking_duration_seconds' => null,
+                'estimated_calories' => null,
+                'source' => 'nextrep_journal',
+                'goal_completed' => false,
+                'notes' => null,
             ]),
             'count' => $activities->count(),
         ]);

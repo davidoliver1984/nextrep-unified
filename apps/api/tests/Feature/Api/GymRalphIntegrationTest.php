@@ -259,18 +259,44 @@ class GymRalphIntegrationTest extends TestCase
         $this->putJson('/api/integrations/chatgpt/daily-activity', ['date' => '2026-11-30', 'steps' => 8000])
             ->assertOk()->assertJsonPath('save_status', 'updated');
 
+        $bodyweight = [
+            'idempotency_key' => 'bodyweight-2026-11-30-morning',
+            'measured_at' => '2026-11-30T08:00:00+00:00',
+            'type' => 'bodyweight',
+            'value' => 172.0,
+            'unit' => 'lb',
+        ];
+        $this->postJson('/api/integrations/chatgpt/measurements', $bodyweight)
+            ->assertCreated()
+            ->assertJsonPath('save_status', 'created')
+            ->assertJsonPath('data.source', 'nextrep_journal');
+        $this->postJson('/api/integrations/chatgpt/measurements', $bodyweight)
+            ->assertOk()->assertJsonPath('save_status', 'already_saved');
+
         Sanctum::actingAs($user, ['mcp:read']);
         $this->getJson('/api/integrations/chatgpt/measurements?type=waist&from=2026-11-01')
             ->assertOk()
             ->assertJsonPath('count', 1)
             ->assertJsonPath('data.0.value', 30.25);
+        $this->getJson('/api/integrations/chatgpt/measurements?type=bodyweight&from=2026-11-01')
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('data.0.value', 172)
+            ->assertJsonPath('data.0.source', 'nextrep_journal');
         $this->getJson('/api/integrations/chatgpt/daily-activity?from=2026-11-01&to=2026-11-30')
             ->assertOk()
             ->assertJsonPath('count', 1)
-            ->assertJsonPath('data.0.steps', 8000);
+            ->assertJsonPath('data.0.steps', 8000)
+            ->assertJsonPath('data.0.source', 'nextrep_journal');
 
         $this->assertDatabaseCount('body_measurements', 1);
-        $this->assertDatabaseHas('daily_activities', ['steps' => 8000]);
+        $this->assertDatabaseCount('daily_activities', 0);
+        $this->assertDatabaseHas('journals', [
+            'user_id' => $user->id,
+            'date' => '2026-11-30 00:00:00',
+            'weight' => 172,
+            'steps' => 8000,
+        ]);
     }
 
     public function test_legacy_grouped_entries_receive_stable_set_identifiers(): void
