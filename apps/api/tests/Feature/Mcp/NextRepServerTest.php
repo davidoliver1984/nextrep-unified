@@ -4,8 +4,11 @@ namespace Tests\Feature\Mcp;
 
 use App\Mcp\Servers\NextRepServer;
 use App\Mcp\Tools\AppendFieldNote;
+use App\Mcp\Tools\CreateTrainingTemplate;
+use App\Mcp\Tools\DeleteTrainingTemplate;
 use App\Mcp\Tools\GetCurrentTrainingProgramme;
 use App\Mcp\Tools\SubmitWorkoutSession;
+use App\Mcp\Tools\UpdateTrainingTemplate;
 use App\Models\Exercise;
 use App\Models\User;
 use App\Models\WorkoutTemplate;
@@ -55,11 +58,14 @@ class NextRepServerTest extends TestCase
             'Accept' => 'application/json, text/event-stream',
         ])->assertOk()
             ->assertJsonPath('result.tools.0.name', 'get_current_training_programme')
-            ->assertJsonPath('result.tools.1.name', 'submit_workout_session')
-            ->assertJsonPath('result.tools.2.name', 'get_field_notes')
-            ->assertJsonPath('result.tools.3.name', 'append_field_note')
-            ->assertJsonPath('result.tools.1.annotations.idempotentHint', true)
-            ->assertJsonPath('result.tools.3.annotations.openWorldHint', false)
+            ->assertJsonPath('result.tools.1.name', 'create_training_template')
+            ->assertJsonPath('result.tools.2.name', 'update_training_template')
+            ->assertJsonPath('result.tools.3.name', 'delete_training_template')
+            ->assertJsonPath('result.tools.4.name', 'submit_workout_session')
+            ->assertJsonPath('result.tools.5.name', 'get_field_notes')
+            ->assertJsonPath('result.tools.6.name', 'append_field_note')
+            ->assertJsonPath('result.tools.4.annotations.idempotentHint', true)
+            ->assertJsonPath('result.tools.6.annotations.openWorldHint', false)
             ->assertJsonStructure([
                 'result' => [
                     'tools' => [
@@ -98,6 +104,7 @@ class NextRepServerTest extends TestCase
                     'title' => 'Strength A',
                     'description' => 'Primary strength session',
                     'exercises' => [[
+                        'entry_id' => $template->entries()->sole()->id,
                         'exercise_id' => $exercise->id,
                         'exercise_name' => 'Back Squat',
                         'sets' => 5,
@@ -106,6 +113,68 @@ class NextRepServerTest extends TestCase
                         'notes' => 'Leave one rep in reserve',
                     ]],
                 ]],
+            ]);
+    }
+
+    public function test_template_tools_create_update_and_delete_an_athletes_template(): void
+    {
+        $user = User::factory()->create();
+        $press = Exercise::factory()->create();
+        $row = Exercise::factory()->create();
+        $this->withScopes($user, ['mcp:write']);
+
+        NextRepServer::actingAs($user)
+            ->tool(CreateTrainingTemplate::class, [
+                'confirmed' => true,
+                'title' => 'Upper A',
+                'entries' => [[
+                    'exercise_id' => $press->id,
+                    'sets' => 3,
+                    'repetitions' => 8,
+                    'weight' => 30,
+                ]],
+            ])->assertStructuredContent([
+                'template_id' => 1,
+                'save_status' => 'created',
+            ]);
+
+        NextRepServer::actingAs($user)
+            ->tool(UpdateTrainingTemplate::class, [
+                'template_id' => 1,
+                'confirmed' => true,
+                'entries' => [[
+                    'exercise_id' => $row->id,
+                    'sets' => 4,
+                    'repetitions' => 10,
+                    'weight' => 45,
+                ]],
+            ])->assertStructuredContent([
+                'template_id' => 1,
+                'save_status' => 'updated',
+            ]);
+
+        $this->assertDatabaseHas('workout_template_entries', [
+            'workout_template_id' => 1,
+            'exercise_id' => $row->id,
+            'sets' => 4,
+            'reps' => 10,
+        ]);
+
+        NextRepServer::actingAs($user)
+            ->tool(DeleteTrainingTemplate::class, [
+                'template_id' => 1,
+                'confirmed' => true,
+            ])->assertStructuredContent([
+                'template_id' => 1,
+                'save_status' => 'deleted',
+            ]);
+        NextRepServer::actingAs($user)
+            ->tool(DeleteTrainingTemplate::class, [
+                'template_id' => 1,
+                'confirmed' => true,
+            ])->assertStructuredContent([
+                'template_id' => 1,
+                'save_status' => 'already_deleted',
             ]);
     }
 

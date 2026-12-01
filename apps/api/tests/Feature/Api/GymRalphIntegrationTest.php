@@ -16,6 +16,70 @@ class GymRalphIntegrationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_training_templates_can_be_created_amended_and_deleted_safely(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create();
+        $press = Exercise::factory()->create(['exercise_name' => 'Incline Dumbbell Press']);
+        $row = Exercise::factory()->create(['exercise_name' => 'Chest Supported Row']);
+        $otherTemplate = $other->workoutTemplates()->create(['title' => 'Private template']);
+        Sanctum::actingAs($user, ['mcp:write']);
+
+        $created = $this->postJson('/api/integrations/chatgpt/templates', [
+            'confirmed' => true,
+            'title' => 'Upper A',
+            'description' => 'Primary upper session',
+            'entries' => [[
+                'exercise_id' => $press->id,
+                'sets' => 3,
+                'repetitions' => 8,
+                'weight' => 30,
+                'notes' => 'Per hand',
+            ]],
+        ])->assertCreated()
+            ->assertJsonPath('save_status', 'created')
+            ->assertJsonPath('data.entries.0.exercise_id', $press->id)
+            ->assertJsonPath('data.entries.0.repetitions', 8)
+            ->assertJsonPath('data.entries.0.entry_id', fn ($id) => is_int($id) && $id > 0);
+
+        $templateId = $created->json('template_id');
+        $this->patchJson("/api/integrations/chatgpt/templates/{$templateId}", [
+            'confirmed' => true,
+            'title' => 'Upper A revised',
+            'entries' => [[
+                'exercise_id' => $row->id,
+                'sets' => 4,
+                'repetitions' => 10,
+                'weight' => 45,
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('template_id', $templateId)
+            ->assertJsonPath('save_status', 'updated')
+            ->assertJsonPath('data.title', 'Upper A revised')
+            ->assertJsonPath('data.entries.0.exercise_id', $row->id)
+            ->assertJsonCount(1, 'data.entries');
+
+        $this->patchJson("/api/integrations/chatgpt/templates/{$otherTemplate->id}", [
+            'confirmed' => true,
+            'title' => 'Not allowed',
+        ])->assertNotFound();
+        $this->deleteJson("/api/integrations/chatgpt/templates/{$otherTemplate->id}", [
+            'confirmed' => true,
+        ])->assertOk()->assertJsonPath('save_status', 'already_deleted');
+
+        $this->deleteJson("/api/integrations/chatgpt/templates/{$templateId}")
+            ->assertUnprocessable()->assertJsonValidationErrors('confirmed');
+        $this->deleteJson("/api/integrations/chatgpt/templates/{$templateId}", [
+            'confirmed' => true,
+        ])->assertOk()->assertJsonPath('save_status', 'deleted');
+        $this->deleteJson("/api/integrations/chatgpt/templates/{$templateId}", [
+            'confirmed' => true,
+        ])->assertOk()->assertJsonPath('save_status', 'already_deleted');
+
+        $this->assertDatabaseMissing('workout_templates', ['id' => $templateId]);
+        $this->assertDatabaseHas('workout_templates', ['id' => $otherTemplate->id, 'user_id' => $other->id]);
+    }
+
     public function test_it_preserves_distinct_and_timed_sets_and_is_idempotent(): void
     {
         $user = User::factory()->create();

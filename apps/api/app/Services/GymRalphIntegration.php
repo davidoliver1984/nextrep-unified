@@ -7,6 +7,7 @@ use App\Models\Exercise;
 use App\Models\User;
 use App\Models\Workout;
 use App\Models\WorkoutEntry;
+use App\Models\WorkoutTemplate;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -14,9 +15,7 @@ use Illuminate\Support\Str;
 
 class GymRalphIntegration
 {
-    public function __construct(private readonly UpsertJournalForDate $upsertJournalForDate)
-    {
-    }
+    public function __construct(private readonly UpsertJournalForDate $upsertJournalForDate) {}
 
     public function workoutQuery(User $user): Builder
     {
@@ -50,6 +49,28 @@ class GymRalphIntegration
             'entries' => $workout->entries->map(fn (WorkoutEntry $entry) => $this->serializeEntry($entry))->values()->all(),
             'created_at' => $workout->created_at?->toISOString(),
             'updated_at' => $workout->updated_at?->toISOString(),
+        ];
+    }
+
+    public function serializeTemplate(WorkoutTemplate $template): array
+    {
+        $template->loadMissing('entries.exercise');
+
+        return [
+            'template_id' => (int) $template->id,
+            'title' => $template->title,
+            'description' => $template->description,
+            'entries' => $template->entries->map(fn ($entry) => [
+                'entry_id' => (int) $entry->id,
+                'exercise_id' => (int) $entry->exercise_id,
+                'exercise_name' => $entry->exercise?->exercise_name,
+                'sets' => (int) $entry->sets,
+                'repetitions' => (int) $entry->reps,
+                'weight' => (float) $entry->weight,
+                'notes' => $entry->notes,
+            ])->values()->all(),
+            'created_at' => $template->created_at?->toISOString(),
+            'updated_at' => $template->updated_at?->toISOString(),
         ];
     }
 

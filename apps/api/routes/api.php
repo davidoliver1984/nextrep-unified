@@ -73,6 +73,9 @@ Route::middleware('auth:sanctum')->group(function () {
         ->name('integrations.chatgpt.workouts.store');
 
     Route::prefix('integrations/chatgpt')->group(function () {
+        Route::post('templates', [GymRalphController::class, 'createTemplate'])->middleware('abilities:mcp:write');
+        Route::patch('templates/{template}', [GymRalphController::class, 'updateTemplate'])->middleware('abilities:mcp:write');
+        Route::delete('templates/{template}', [GymRalphController::class, 'deleteTemplate'])->middleware('abilities:mcp:write');
         Route::get('field-notes', [GymRalphController::class, 'fieldNotes'])->middleware('abilities:mcp:read');
         Route::post('field-notes', [GymRalphController::class, 'appendFieldNote'])->middleware('abilities:mcp:write');
         Route::get('workouts', [GymRalphController::class, 'workoutHistory'])->middleware('abilities:mcp:read');

@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\API;
 
 use App\Actions\Journals\UpsertJournalForDate;
+use App\Actions\WorkoutTemplates\CreateWorkoutTemplate;
+use App\Actions\WorkoutTemplates\DeleteWorkoutTemplate;
+use App\Actions\WorkoutTemplates\UpdateWorkoutTemplate;
 use App\Http\Controllers\Controller;
 use App\Models\Exercise;
 use App\Services\FieldNotes\FieldNoteService;
@@ -14,6 +17,68 @@ use Illuminate\Validation\ValidationException;
 
 class GymRalphController extends Controller
 {
+    public function createTemplate(
+        Request $request,
+        CreateWorkoutTemplate $action,
+        GymRalphIntegration $integration,
+    ) {
+        $data = $request->validate($this->templateRules(true));
+        $template = $action->handle($request->user(), $this->templateData($data));
+
+        return response()->json([
+            'template_id' => $template->id,
+            'save_status' => 'created',
+            'data' => $integration->serializeTemplate($template),
+        ], 201);
+    }
+
+    public function updateTemplate(
+        Request $request,
+        int $template,
+        UpdateWorkoutTemplate $action,
+        GymRalphIntegration $integration,
+    ) {
+        $model = $request->user()->workoutTemplates()->findOrFail($template);
+        $data = $request->validate($this->templateRules(false));
+
+        if (! collect(['title', 'description', 'entries'])->contains(fn ($key) => array_key_exists($key, $data))) {
+            throw ValidationException::withMessages([
+                'template' => 'At least one template field must be supplied for amendment.',
+            ]);
+        }
+
+        $model = $action->handle($model, $this->templateData($data));
+
+        return response()->json([
+            'template_id' => $model->id,
+            'save_status' => 'updated',
+            'data' => $integration->serializeTemplate($model),
+        ]);
+    }
+
+    public function deleteTemplate(
+        Request $request,
+        int $template,
+        DeleteWorkoutTemplate $action,
+    ) {
+        $request->validate(['confirmed' => ['required', 'accepted']]);
+        $model = $request->user()->workoutTemplates()->find($template);
+
+        if ($model === null) {
+            return response()->json([
+                'template_id' => $template,
+                'save_status' => 'already_deleted',
+            ]);
+        }
+
+        $action->handle($model);
+
+        return response()->json([
+            'template_id' => $template,
+            'save_status' => 'deleted',
+        ]);
+    }
+
     public function fieldNotes(Request $request, FieldNoteService $service)
     {
         $data = $request->validate([
@@ -72,6 +137,40 @@ class GymRalphController extends Controller
             'github_commit_sha' => $note->github_commit_sha,
             'data' => $service->serialize($note),
         ], $result['save_status'] === 'created' ? 201 : 200);
+    }
+
+    private function templateRules(bool $creating): array
+    {
+        return [
+            'confirmed' => ['required', 'accepted'],
+            'title' => [$creating ? 'required' : 'sometimes', 'string', 'min:3', 'max:255'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'entries' => [$creating ? 'required' : 'sometimes', 'array', 'min:1', 'max:100'],
+            'entries.*.exercise_id' => ['required', 'integer', 'exists:exercises,id'],
+            'entries.*.sets' => ['required', 'integer', 'min:1', 'max:100'],
+            'entries.*.repetitions' => ['required', 'integer', 'min:1', 'max:1000'],
+            'entries.*.weight' => ['required', 'numeric', 'min:0', 'max:2000'],
+            'entries.*.notes' => ['nullable', 'string', 'max:2000'],
+        ];
+    }
+
+    private function templateData(array $data): array
+    {
+        $template = collect($data)->only(['title', 'description'])->all();
+
+        if (array_key_exists('entries', $data)) {
+            $template['payload'] = [
+                'entries' => collect($data['entries'])->map(fn ($entry) => [
+                    'exercise_id' => $entry['exercise_id'],
+                    'sets' => $entry['sets'],
+                    'reps' => $entry['repetitions'],
+                    'weight' => $entry['weight'],
+                    'notes' => $entry['notes'] ?? null,
+                ])->all(),
+            ];
+        }
+
+        return $template;
     }
 
     public function workoutHistory(Request $request, GymRalphIntegration $integration)
