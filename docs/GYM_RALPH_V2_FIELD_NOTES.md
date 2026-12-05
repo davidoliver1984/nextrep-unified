@@ -335,3 +335,17 @@ Preferred V2 capability: a narrow append/read tool for this journal or, better, 
 - **Acceptance test:** 1. A single versioned Laravel MCP manifest is authoritative. 2. The remote server is reachable over Streamable HTTP by multiple standards-compatible clients. 3. OAuth tokens are user-scoped with separate read, workout-write, programme-write, health and photo permissions. 4. Planned workouts begin incomplete and can transition only through explicit lifecycle operations. 5. Prescribed and performed sets are independently represented. 6. All writes use idempotency keys, record versions and audit events. 7. Programme changes support preview, confirmation and commit. 8. Stable resources expose athlete, programme, workout, exercise-history, recovery and report data. 9. ChatGPT, a second MCP client and a realtime voice client pass the same core read/write conformance tests. 10. Existing Gym Ralph workflows remain backwards compatible during migration.
 - **Status:** Open
 - **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
+
+<!-- nextrep-gym-ralph-field-note:3661649d-bf30-4d52-8c29-c05c7ef250eb -->
+### 2026-12-05 — Future workout reminders and progression flags
+
+- **Note ID:** `3661649d-bf30-4d52-8c29-c05c7ef250eb`
+- **Category:** feature_request
+- **Observed:** Training reminders agreed in chat (e.g. trial 37 kg V-bar pushdown Monday 7 Dec; review leg extension progression from 84 kg Saturday 12 Dec) are not exposed as date-linked reminders through the available Gym Ralph integration.
+- **Expected:** Allow athlete or Gym Ralph to create a future reminder linked to a workout date, template and optionally exercise; display a visible flag beside that day and surface reminder when session is opened.
+- **Impact:** Avoids losing progression intentions between sessions or context windows; supports fluid scheduling.
+- **Evidence/IDs:** Programme 45, exercise 3015: trial 37 kg on 2026-12-07. Programme 50, exercise 2102: 2x12 at 84 kg on 2026-12-05; review next increment on next leg session, provisionally 2026-12-12.
+- **V2 candidate:** Add persistent dated workout reminders with optional template/exercise linkage, pending/completed/dismissed state, rescheduling and API read/write support; surface flags on calendar and workout view.
+- **Acceptance test:** Create reminder for future date; flag appears on that day and in session; reminder can follow rescheduled workout, be acknowledged or dismissed, and be retrieved by Gym Ralph; no automatic change to prescribed weight.
+- **Status:** Open
+- **Provenance:** Gym Ralph via the scoped NextRep field-notes tool.
