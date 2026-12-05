@@ -11,9 +11,21 @@ class Workout extends Model
 
     protected $fillable = [
         'journal_id',
+        'workout_template_id',
         'title',
         'date',
         'idempotency_key',
+        'started_at',
+        'finished_at',
+        'duration_seconds',
+        'timezone',
+        'training_phase',
+        'status',
+        'notes',
+        'recovery_observations',
+        'energy_level',
+        'difficulty',
+        'source',
     ];
 
     protected $casts = [
@@ -29,8 +41,18 @@ class Workout extends Model
         return $this->hasMany(WorkoutEntry::class);
     }
 
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+
     public function journal()
     {
         return $this->belongsTo(Journal::class);
+    }
+
+    public function template()
+    {
+        return $this->belongsTo(WorkoutTemplate::class, 'workout_template_id');
     }
 }

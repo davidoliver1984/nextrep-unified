@@ -26,11 +26,13 @@ The private Site lives at:
 https://nextrep-gym-ralph.daveoliveruk.chatgpt.site
 ```
 
-Its source is in `sites/nextrep-chatgpt`. The Site exposes the same two tools from its own `/mcp` endpoint and forwards them to dedicated NextRep routes:
+Its source is in `sites/nextrep-chatgpt`. The Site exposes its tools from its own `/mcp` endpoint and forwards them to dedicated NextRep routes, including:
 
 ```text
 GET  /api/integrations/chatgpt/programme   mcp:read
 POST /api/integrations/chatgpt/workouts    mcp:write
+GET  /api/integrations/chatgpt/field-notes mcp:read
+POST /api/integrations/chatgpt/field-notes mcp:write
 ```
 
 This is the primary route for the Pro account because a direct custom MCP connection cannot perform writes on Pro. The Site and its generated plugin remain private to the owner.
@@ -42,6 +44,14 @@ php artisan nextrep:issue-chatgpt-token your-nextrep-email@example.com
 ```
 
 Set the resulting value as the secret `NEXTREP_API_TOKEN` in the Site's environment settings. `NEXTREP_API_BASE_URL` is already configured as `https://nextrep-api.dolved.com`. Never put the token in source control or ordinary chat text.
+
+The field-notes write is additionally synchronised to the fixed
+`davidoliver1984/nextrep-unified` repository path
+`docs/GYM_RALPH_V2_FIELD_NOTES.md`. Configure the production API with the
+server-side `GITHUB_FIELD_NOTES_TOKEN`; callers cannot choose a repository,
+branch, or path. Notes are stored in NextRep before synchronisation, keyed by
+user and idempotency key, and GitHub SHA conflicts are retried without
+overwriting concurrent journal edits.
 
 Install the generated plugin from **Plugins → Personal → Created by you → NextRep Gym Ralph**, then select it in the existing Gym Ralph conversation on iOS. A new chat may be required immediately after installation for the tools to appear; the existing Gym Ralph chat can use it once the plugin is available to the composer.
 
@@ -59,6 +69,8 @@ The endpoint is protected by Laravel Sanctum. Its tools also enforce token abili
 | --- | --- | --- |
 | `get_current_training_programme` | `mcp:read` | Returns the authenticated user's workout templates and canonical NextRep exercise IDs. |
 | `submit_workout_session` | `mcp:write` | Creates one completed workout and returns its workout ID and save status. |
+| `get_field_notes` | `mcp:read` | Returns the authenticated user's structured product observations and sync status. |
+| `append_field_note` | `mcp:write` | Stores an idempotent observation and appends it to the designated journal. |
 
 For a local POC token, issue a short-lived Sanctum token for the intended user with `mcp:read`, `mcp:write`, or both. Do not reuse the normal web-app login token: those tokens now carry only the `api` ability.
 

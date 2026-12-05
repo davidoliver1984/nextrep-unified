@@ -9,7 +9,7 @@ class WorkoutEntry extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['exercise_id', 'sets', 'reps', 'weight', 'notes', 'completed'];
+    protected $fillable = ['exercise_id', 'position', 'sets', 'reps', 'weight', 'notes', 'completed'];
 
     protected $casts = [
         'workout_id' => 'integer',
@@ -29,5 +29,10 @@ class WorkoutEntry extends Model
     public function workout()
     {
         return $this->belongsTo(Workout::class);
+    }
+
+    public function setRecords()
+    {
+        return $this->hasMany(WorkoutSet::class)->orderBy('set_number');
     }
 }
